@@ -37,7 +37,7 @@ export function createSkillsToolRuntime(workspaceDirectory: string): SkillsToolR
     },
     async execute(name, args) {
       if (name === 'skills_read') {
-        validateToolArgs({ name: string, path: optionalPath }, [], args);
+        args = validateToolArgs({ name: string, path: optionalPath }, [], args);
         if (args.name === undefined) { if (args.path !== undefined) throw new ToolUsageError('path requires name'); return installedSkills(skillsDirectory); }
         const skill = await installedSkill(args.name as string, skillsDirectory);
         const path = (args.path as string | undefined) || 'SKILL.md';
@@ -55,7 +55,7 @@ export function createSkillsToolRuntime(workspaceDirectory: string): SkillsToolR
         if (typeof action !== 'string' || !['prepare', 'install', 'update', 'check', 'remove'].includes(action)) throw new ToolUsageError('Unknown or missing action. Valid actions: prepare, install, update, check, remove');
         const { action: _action, ...operationArgs } = args;
         const actionSchemas: Record<string, { properties: Record<string, unknown>; required: string[] }> = { prepare: { properties: { source: string }, required: ['source'] }, install: { properties: { path: string, name: string }, required: ['path', 'name'] }, update: { properties: { name: string, force: { type: 'boolean' } }, required: [] }, check: { properties: { name: string }, required: [] }, remove: { properties: { name: string }, required: ['name'] } };
-        validateToolArgs(actionSchemas[action]!.properties, actionSchemas[action]!.required, operationArgs); args = operationArgs;
+        args = validateToolArgs(actionSchemas[action]!.properties, actionSchemas[action]!.required, operationArgs);
         if (action === 'prepare') return prepare(args.source as string, stagingDirectory);
         if (action === 'install') {
           const skillName = validName(args.name as string);

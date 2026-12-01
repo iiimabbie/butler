@@ -60,7 +60,7 @@ async function resolveKnowledgeFolder(hindsight: Hindsight, name: string, writeA
 }
 
 export async function knowledgePageCreateTool(hindsight: Hindsight, args: Record<string, unknown>, writeAllowed?: () => boolean): Promise<unknown> {
-  validateToolArgs(createProperties, createRequired, args);
+  args = validateToolArgs(createProperties, createRequired, args);
   const name = singleLine(args.name as string, 'name');
   const sourceQuery = nonBlank(args.source_query as string, 'source_query');
   const folder = args.folder === undefined ? undefined : singleLine(args.folder as string, 'folder');

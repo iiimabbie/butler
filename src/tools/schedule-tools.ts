@@ -43,9 +43,9 @@ export function createScheduleToolRuntime(options: ScheduleToolOptions): Schedul
     async execute(name, args) {
       if (name === 'schedule_list') return options.store.listSchedules();
       if (name !== 'schedule_manage') throw new ToolUsageError(`Unknown schedule tool: ${name}`);
-      const { action, ...operationArgs } = args;
+      const { action, ...passedArgs } = args;
       if (typeof action !== 'string' || !Object.hasOwn(actionSchemas, action)) throw new ToolUsageError(`Unknown or missing action. Valid actions: ${Object.keys(actionSchemas).join(', ')}`);
-      validateToolArgs(actionSchemas[action]!.properties, actionSchemas[action]!.required, operationArgs);
+      const operationArgs = validateToolArgs(actionSchemas[action]!.properties, actionSchemas[action]!.required, passedArgs);
       if (action === 'create') {
         await assertOutput(operationArgs.outputChannelId as string);
         const input = {

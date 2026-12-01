@@ -73,7 +73,7 @@ export function createGoogleToolRuntime(client: GoogleClient, attachmentDir?: st
 async function execute(c: GoogleClient, n: string, a: Record<string, unknown>, attachmentDir?: string): Promise<unknown> {
   const schema = schemas[n];
   if (!schema) throw new ToolUsageError('Unknown Google tool');
-  validateToolArgs(schema.properties, schema.required, a);
+  a = validateToolArgs(schema.properties, schema.required, a);
   const s =(k: string, fallback?: string): string => a[k] === undefined ? fallback ?? '' : a[k] as string;
   const number = (k: string, fallback: number): number => a[k] === undefined ? fallback : a[k] as number;
   const calendar = `/calendar/v3/calendars/${encodeURIComponent(s('calendar_id', 'primary'))}/events`;
