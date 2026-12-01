@@ -91,7 +91,7 @@ export async function executeCall(store: Store, session: string, call: FunctionC
     if (schema) validateToolArgs(schema.properties, schema.required, runtimeArgs);
     if (call.name === 'code_execute') {
       result = await executeCode(runtimeArgs, {
-        available: name => availableToolNames.has(name), callId: call.call_id,
+        availableToolNames, callId: call.call_id,
         execute: (name, args, callId) => executeCall(store, session, { type: 'function_call', name, call_id: callId, arguments: JSON.stringify(args) }, config, googleRuntime, availableToolNames, queueInput),
       });
     } else if (call.name === 'subagent_run') {

@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { errorMessage, ToolUsageError } from '../tools/tool-errors.js';
+import { canonicalToolName } from '../agent/tool-name.js';
 
 // Explicit list: a newly added tool is not available to scripts (or run concurrently) until it is known to be read-only.
 export const readOnlyTools: ReadonlySet<string> = new Set([
@@ -29,7 +30,7 @@ export const codeExecuteDefinition = {
 };
 
 export async function executeCode(args: Record<string, unknown>, options: {
-  available: (name: string) => boolean;
+  availableToolNames: ReadonlySet<string>;
   execute: (name: string, args: Record<string, unknown>, callId: string) => Promise<unknown>;
   callId: string;
 }): Promise<unknown> {
@@ -52,10 +53,11 @@ export async function executeCode(args: Record<string, unknown>, options: {
         }
         if (message.type === 'error') { reject(new ToolUsageError(message.error!)); return; }
         try {
-          if (typeof message.name !== 'string' || !scriptTools.has(message.name) || !options.available(message.name)) throw new Error(`Tool ${String(message.name)} is not available to scripts`);
+          const name = typeof message.name === 'string' ? canonicalToolName(message.name, options.availableToolNames) : undefined;
+          if (name === undefined || !scriptTools.has(name) || !options.availableToolNames.has(name)) throw new Error(`Tool ${String(message.name)} is not available to scripts`);
           if (!message.args || typeof message.args !== 'object' || Array.isArray(message.args)) throw new Error('Tool args must be a JSON object');
           if (++calls > MAX_CALLS) throw new Error(`Scripts may make at most ${MAX_CALLS} tool calls`);
-          const output = await options.execute(message.name, message.args as Record<string, unknown>, `${options.callId}:${calls}`);
+          const output = await options.execute(name, message.args as Record<string, unknown>, `${options.callId}:${calls}`);
           worker.postMessage({ id: message.id, json: JSON.stringify(output) });
         } catch (error) {
           if ((error as { auditPersistenceFailure?: boolean })?.auditPersistenceFailure) { reject(error); return; }
