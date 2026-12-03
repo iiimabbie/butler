@@ -98,7 +98,7 @@ export async function executeCall(store: Store, session: string, call: FunctionC
     } else if (call.name === 'subagent_run') {
       if (!config.subagent || !config.subagentCoordinator) throw new ToolUsageError('Subagent is unavailable');
       const task = { task: runtimeArgs.task as string, context: runtimeArgs.context as string, constraints: runtimeArgs.constraints as string, expected_output: runtimeArgs.expected_output as string };
-      const model = await validateSubagentModel(runtimeArgs.model as string, config.baseUrl, config.apiKey, config.subagent.allowClaude);
+      const model = await validateSubagentModel(runtimeArgs.model as string, config.baseUrl, config.apiKey, config.subagent.blockedModels);
       const cwd = runtimeArgs.cwd as string;
       if (!isAbsolute(cwd)) throw new ToolUsageError('Subagent cwd must be an absolute path to an existing directory');
       try { if (!statSync(cwd).isDirectory()) throw new Error('Not a directory'); }
@@ -119,7 +119,7 @@ export async function executeCall(store: Store, session: string, call: FunctionC
       const subagentId = runtimeArgs.subagent_id as string;
       const window = store.getSubagentWindow(subagentId, session);
       if (!window) throw new ToolUsageError('Unknown subagent window for this parent session; use subagent_list to find the actual ID.');
-      const model = await validateSubagentModel((runtimeArgs.model as string | undefined) ?? window.model, config.baseUrl, config.apiKey, config.subagent.allowClaude);
+      const model = await validateSubagentModel((runtimeArgs.model as string | undefined) ?? window.model, config.baseUrl, config.apiKey, config.subagent.blockedModels);
       store.setSubagentModel(window.id, model);
       const resume = subagentExecutor(store, session, subagentId, config, model);
       result = config.subagentCoordinator.message(subagentId, session, runtimeArgs.message as string, resume);

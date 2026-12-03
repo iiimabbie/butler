@@ -25,7 +25,7 @@ export type ButlerConfig = {
   image?: ImageConfig;
   transcription?: AudioTranscriptionConfig;
   schedule?: { timezone?: string; model?: string };
-  subagent?: { toolsEnabled: boolean; allowClaude: boolean };
+  subagent?: { toolsEnabled: boolean; blockedModels: string[] };
 };
 
 export type FixedChannel = { id: string; model?: string };
@@ -139,11 +139,11 @@ function validateConfig(raw: unknown): ButlerConfig {
       validateTimezone(timezone, 'Butler config schedule.timezone');
       config.schedule = { timezone, model: string('model') };
     } else if (name === 'subagent') {
-      for (const key of Object.keys(section)) if (key !== 'toolsEnabled' && key !== 'allowClaude') throw new Error(`Butler config subagent.${key} is not supported`);
-      const { toolsEnabled, allowClaude } = section;
+      for (const key of Object.keys(section)) if (key !== 'toolsEnabled' && key !== 'blockedModels') throw new Error(`Butler config subagent.${key} is not supported`);
+      const { toolsEnabled, blockedModels } = section;
       if (toolsEnabled !== undefined && typeof toolsEnabled !== 'boolean') throw new Error('Butler config subagent.toolsEnabled must be boolean');
-      if (allowClaude !== undefined && typeof allowClaude !== 'boolean') throw new Error('Butler config subagent.allowClaude must be boolean');
-      config.subagent = { toolsEnabled: (toolsEnabled as boolean | undefined) ?? true, allowClaude: (allowClaude as boolean | undefined) ?? false };
+      if (blockedModels !== undefined && typeof blockedModels !== 'string') throw new Error('Butler config subagent.blockedModels must be a comma-separated string');
+      config.subagent = { toolsEnabled: (toolsEnabled as boolean | undefined) ?? true, blockedModels: [...new Set(((blockedModels as string | undefined) ?? '').split(',').map(item => item.trim().toLowerCase()).filter(Boolean))] };
     } else if (name === 'mail') {
       if (!Array.isArray(section.accounts)) throw new Error('Butler config mail.accounts must be an array');
       const accounts = section.accounts.map((account: unknown) => {
