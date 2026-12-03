@@ -10,7 +10,7 @@ export const memoryTagsDefinition = {
 };
 
 export async function listMemoryTagsTool(hindsight: Pick<Hindsight, 'listMemoryTags'>, args: Record<string, unknown>): Promise<unknown> {
-  validateToolArgs(properties, [], args);
+  args = validateToolArgs(properties, [], args);
   const q = args.q === undefined ? undefined : (args.q as string).trim();
   if (q !== undefined && (!q || q.includes('\0'))) throw new ToolUsageError('q must be a non-empty string without NUL');
   const offset = (args.offset ?? 0) as number;

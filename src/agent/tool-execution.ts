@@ -83,15 +83,16 @@ export async function executeCall(store: Store, session: string, call: FunctionC
   }
   const id = store.beginTool(session, call.name, args);
   const label = typeof args.label === 'string' ? args.label.trim() : '';
-  const { label: _label, ...runtimeArgs } = args;
+  const { label: _label, ...passedArgs } = args;
+  let runtimeArgs = passedArgs;
   emitProgress(config, { type: 'tool_start', callId: call.call_id, toolName: call.name, args: runtimeArgs, ...(label ? { description: label } : {}) });
   let result: unknown;
   try {
     const schema = validatedSchemas.get(call.name);
-    if (schema) validateToolArgs(schema.properties, schema.required, runtimeArgs);
+    if (schema) runtimeArgs = validateToolArgs(schema.properties, schema.required, runtimeArgs);
     if (call.name === 'code_execute') {
       result = await executeCode(runtimeArgs, {
-        available: name => availableToolNames.has(name), callId: call.call_id,
+        availableToolNames, callId: call.call_id,
         execute: (name, args, callId) => executeCall(store, session, { type: 'function_call', name, call_id: callId, arguments: JSON.stringify(args) }, config, googleRuntime, availableToolNames, queueInput),
       });
     } else if (call.name === 'subagent_run') {

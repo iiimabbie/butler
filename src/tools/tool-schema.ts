@@ -47,7 +47,20 @@ export function validateValue(rule: Schema, value: unknown, path = 'arguments'):
   }
 }
 
-/** Validate tool arguments against an object schema built from its properties and required keys. */
-export function validateToolArgs(properties: Record<string, unknown>, required: readonly string[], args: Record<string, unknown>): void {
-  validateValue({ type: 'object', properties, required, additionalProperties: false }, args);
+/** Models sometimes send an array, object, integer or boolean argument as its JSON text; decode it when the decoded value has a type the rule accepts. */
+function decodeJsonArgument(rule: unknown, value: unknown): unknown {
+  if (typeof value !== 'string' || !isRecord(rule)) return value;
+  const types = Array.isArray(rule.type) ? rule.type : [rule.type];
+  if (types.includes('string')) return value;
+  let decoded: unknown;
+  try { decoded = JSON.parse(value); } catch { return value; }
+  const type = Array.isArray(decoded) ? 'array' : decoded === null ? 'null' : Number.isInteger(decoded) ? 'integer' : typeof decoded;
+  return types.includes(type) ? decoded : value;
+}
+
+/** Validate tool arguments against an object schema built from its properties and required keys, returning them with JSON-text arguments decoded. */
+export function validateToolArgs(properties: Record<string, unknown>, required: readonly string[], args: Record<string, unknown>): Record<string, unknown> {
+  const decoded = Object.fromEntries(Object.entries(args).map(([key, value]) => [key, decodeJsonArgument(properties[key], value)]));
+  validateValue({ type: 'object', properties, required, additionalProperties: false }, decoded);
+  return decoded;
 }

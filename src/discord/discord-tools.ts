@@ -169,8 +169,7 @@ export function createDiscordToolRuntime(options: { token: string; context: Disc
     if (!operation) throw new ToolUsageError(Object.hasOwn(discordGroups, name) ? `Unknown or missing action. Valid actions: ${Object.keys(discordGroups[name]!).join(', ')}` : `Unknown Discord tool: ${name}`);
     const operationArgs = name in discordGroups ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'action')) : args;
     const spec = specs.find(item => item.name === operation); if (!spec) throw new ToolUsageError(`Unknown Discord tool: ${name}`);
-    validateToolArgs(spec.properties, spec.required, operationArgs);
-    args = operationArgs;
+    args = validateToolArgs(spec.properties, spec.required, operationArgs);
     name = operation;
     const channelId = args.channelId as string | undefined;
     const messageId = args.messageId as string | undefined;

@@ -15,12 +15,13 @@ import type { HledgerRuntime } from '../tools/hledger-tools.js';
 import type { ProgressEvent } from './progress.js';
 import type { ReasoningEffort, StoredMessage, SessionOpeningContext } from '../store.js';
 import type { Hindsight } from '../memory/hindsight.js';
-import { logError } from '../log.js';
+import { logError, logInfo } from '../log.js';
 import { readOnlyTools } from '../subagent/code-mode.js';
 import type { SubagentCoordinator } from '../subagent/subagent-coordinator.js';
 import { prepareAsk } from './ask-transcript.js';
 import { fitContext } from './context-pressure.js';
 import { executeCall, hasToolError } from './tool-execution.js';
+import { canonicalToolName } from './tool-name.js';
 
 export interface AgentConfig {
   baseUrl: string;
@@ -97,6 +98,12 @@ export async function ask(store: Store, session: string, config: AgentConfig): P
       const budget = await fitContext(store, session, config, prepared, turn);
       const { body, raw, requestId, httpStatus } = await requestTurn(store, session, config, { turn, input, tools: availableTools, toolChoice, hasReadyAttachments: transcript.contextMessages.some(message => message.attachments.some(file => file.status === 'ready')), localEstimate: budget.localEstimate, contextLimit: budget.limit, limitSource: budget.limitSource });
       const calls = body.output.filter(isFunctionCall);
+      // Renamed in place, so the replayed history carries the original name for CPA to disguise again.
+      for (const call of calls) {
+        const name = canonicalToolName(call.name, availableToolNames);
+        if (name !== call.name) logInfo('tool_name_restored', { sessionId: session, from: call.name, to: name });
+        call.name = name;
+      }
       const nativeImages = body.output.filter(item => isRecord(item) && item.type === 'image_generation_call');
       const nativeImageNotices: unknown[] = [];
       if (nativeImages.length) {
