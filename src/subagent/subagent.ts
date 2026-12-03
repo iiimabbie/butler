@@ -51,13 +51,17 @@ async function subagentModels(baseUrl: string, apiKey?: string): Promise<string[
   });
   if (!response.ok) throw new Error(`Subagent model list request failed with HTTP ${response.status}`);
   const body: unknown = await response.json();
-  const ids = isRecord(body) && Array.isArray(body.data) ? body.data.filter(isRecord).map(item => item.id).filter((id): id is string => typeof id === 'string' && !/opus|fable|-(?:sol|astra|argon)\b|image|tts|video|voice/i.test(id)) : [];
+  const ids = isRecord(body) && Array.isArray(body.data) ? body.data.filter(isRecord).map(item => item.id).filter((id): id is string => typeof id === 'string' && !/image|tts|video|voice/i.test(id)) : [];
   modelCache = { baseUrl, at: Date.now(), ids };
   return ids;
 }
 
-export async function validateSubagentModel(model: string, baseUrl: string, apiKey: string | undefined, allowClaude: boolean): Promise<string> {
-  const ids = (await subagentModels(baseUrl, apiKey)).filter(id => allowClaude || !/claude/i.test(id));
+function isBlockedModel(id: string, blockedModels: readonly string[]): boolean {
+  return blockedModels.some(entry => new RegExp(`(?:^|[-_.:/])${entry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[-_.:/])`, 'i').test(id));
+}
+
+export async function validateSubagentModel(model: string, baseUrl: string, apiKey: string | undefined, blockedModels: readonly string[]): Promise<string> {
+  const ids = (await subagentModels(baseUrl, apiKey)).filter(id => !isBlockedModel(id, blockedModels));
   if (!ids.includes(model)) throw new ToolUsageError(`Unknown subagent model ${model}; available: ${ids.join(', ')}`);
   return model;
 }
