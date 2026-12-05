@@ -13,6 +13,6 @@ __pycache__/
 # 規劃與暫存文件只留本機；只追蹤下列維運文件
 /docs/*
 !/docs/agent-reach-tool.md
-!/docs/yuu_operations.md
-!/docs/yuu_hindsight-memory-reset.md
+!/docs/operations.md
+!/docs/hindsight-memory-reset.md
 !/docs/project-tidy.md

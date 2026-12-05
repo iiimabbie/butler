@@ -3,6 +3,7 @@
 // Read-only by default; --apply deletes only Python caches (__pycache__, *.pyc). Everything else needs a decision.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -79,8 +80,11 @@ if (existsSync(work)) for (const name of readdirSync(work)) {
 
 // 5. Things that grow: log rotation, database.
 const rotate = '/etc/logrotate.d/butler';
+const expectedRotate = readFileSync(path.join(root, 'scripts/butler.logrotate'), 'utf8')
+  .replaceAll('/path/to/butler', root)
+  .replaceAll('YOUR_USER', userInfo().username);
 if (!existsSync(rotate)) report('log', `${rotate} is missing; install scripts/butler.logrotate`);
-else if (readFileSync(rotate, 'utf8') !== readFileSync(path.join(root, 'scripts/butler.logrotate'), 'utf8')) report('log', `${rotate} differs from scripts/butler.logrotate`);
+else if (readFileSync(rotate, 'utf8') !== expectedRotate) report('log', `${rotate} differs from rendered scripts/butler.logrotate`);
 const log = path.join(root, '.data/service/butler.log');
 if (existsSync(log) && statSync(log).size > 50 * 1048576) report('log', `butler.log is ${mb(statSync(log).size)}; check that logrotate runs`);
 const db = new DatabaseSync(path.join(root, '.data/butler.sqlite'), { readOnly: true });

@@ -105,7 +105,7 @@ Slash commands：`/status` `/new` `/model` `/img_model` `/mode` `/replymode` `/c
 | `.data/deploy/deploy.log` | 部署 log |
 | `backups/` | 所有備份，依來源分子資料夾（hindsight、hledger、skills-trash、memory-curation、daily-journal…） |
 
-部署不會安裝依賴，依賴有變更要先 `npm install`。更多操作見[維運小抄](docs/yuu_operations.md)。
+部署不會安裝依賴，依賴有變更要先 `npm install`。更多操作見[維運小抄](docs/operations.md)。
 
 ## 專案結構
 
@@ -130,7 +130,7 @@ services/              hindsight、hledger、alloy 的 Docker 設定
 
 ## 文件
 
-- [維運小抄：啟停、部署與看 log](docs/yuu_operations.md)
+- [維運小抄：啟停、部署與看 log](docs/operations.md)
 - [Hindsight 服務](services/hindsight/README.md)
-- [Hindsight 記憶清空小抄](docs/yuu_hindsight-memory-reset.md)
+- [Hindsight 記憶清空小抄](docs/hindsight-memory-reset.md)
 - [Agent Reach 唯讀工具](docs/agent-reach-tool.md)

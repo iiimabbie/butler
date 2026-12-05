@@ -1,7 +1,7 @@
 # Butler 維運小抄
 
 ```sh
-cd /home/iiimabbie/workspace/butler
+cd /path/to/butler
 nvm use 24.21.0
 ```
 
@@ -60,9 +60,9 @@ channels:
 
 外來 skill 保持上游原樣，來源記在 `workspace/skills/.lock.json`：Git 來源記 repo 網址與 skill 所在子路徑，網址來源記每個檔案的下載網址，另記目前版本（commit 或內容雜湊）與內容雜湊。`skills_manage install` 從 Git 安裝時自動寫入；網址來源的 skill 手動在 lock 新增一筆 `source` 後跑一次 `update`。
 
-- 看有沒有新版：叫 Renee 用 `skills_manage` 的 `check`，不會改任何檔案。
+- 看有沒有新版：請 Butler 用 `skills_manage` 的 `check`，不會改任何檔案。
 - 更新：`update`（不帶 name 就是全部）。本機改過的 skill 會被跳過，確定要蓋掉才加 `force: true`。舊版移到 `backups/skills-trash/`，保留 30 天。
-- 自己寫的 skill（例如 `hf-ssh-chat`）不在 lock 裡，`check` 會列在 `untracked`。
+- 自己寫的 skill 不在 lock 裡，`check` 會列在 `untracked`。
 
 ## Discord 的 `/restart` 與 `npm restart`
 
@@ -110,8 +110,8 @@ Bot Reply 開啟時，明確提及 Butler 的 bot 或 webhook 訊息可在允許
 
 ## 對話上下文與 token 用量
 
-每個附件原檔單檔上限為 20 MiB；下載批次與歷史附件不再共用累積總量限制。每次 ask 會在發送 Responses 前以 CPA `/messages/count_tokens` 計算文字、developer/system 指令和工具 schema；這是本地預估，圖片與檔案原生輸入不在文字計數覆蓋內。若計數路由不可用，會退回 Unicode 字元估算並標示來源，不影響一般聊天。
+每個附件原檔單檔上限為 20 MiB；下載批次與歷史附件不再共用累積總量限制。每次 ask 會在發送 Responses 前以 LLM 端點的 `/messages/count_tokens` 計算文字、developer/system 指令和工具 schema；這是本地預估，圖片與檔案原生輸入不在文字計數覆蓋內。若計數路由不可用，會退回 Unicode 字元估算並標示來源，不影響一般聊天。
 
 上下文達已知模型上限或 fallback 工作預算的 80% 時會嘗試自動 compact，保留最近 10 則訊息及正在處理的使用者／steer 原文；persistent 摘要只寫 checkpoint，不刪 SQLite 原始訊息、附件或工具紀錄。工具迴圈中的較早完整互動群組也會在記憶體中摘要，工具呼叫與結果保持成組，不會重跑工具。達 100% 預算仍無法壓縮到安全範圍時，ask 會停止而不靜默裁切內容。
 
-成功 Responses 回傳的 `usage.input_tokens`／`output_tokens` 是唯一實測用量，`/status` 會顯示最近一次實測及採樣模型、時間和當時使用的限制；尚無實測時會明示。當前請求的預檢是預估，不等同該次回應的 usage。`llm.modelContextTokens` 以精確模型 ID 設定已知上限（目前 `gpt-6.1-sol: 272000`）；其他模型不按名稱推測，使用 `llm.maxContextTokens`（預設 150000）的 configured budget。
+成功 Responses 回傳的 `usage.input_tokens`／`output_tokens` 是唯一實測用量，`/status` 會顯示最近一次實測及採樣模型、時間和當時使用的限制；尚無實測時會明示。當前請求的預檢是預估，不等同該次回應的 usage。`llm.modelContextTokens` 以精確模型 ID 設定已知上限（例如 `YOUR_CHAT_MODEL: 272000`）；其他模型不按名稱推測，使用 `llm.maxContextTokens`（預設 150000）的 configured budget。
