@@ -7,12 +7,14 @@ export function estimateContextTokens(input: unknown[], tools: unknown[]): numbe
 }
 
 /** Counts the text/tool representation of a Responses request without invoking generation; the size estimate when counting is unavailable. */
-export async function countContextTokens(options: { baseUrl: string; apiKey?: string; model: string; input: unknown[]; tools: unknown[] }): Promise<number> {
+export async function countContextTokens(options: { baseUrl: string; apiKey?: string; model: string; input: unknown[]; tools: unknown[]; signal?: AbortSignal }): Promise<number> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (options.apiKey) headers.authorization = `Bearer ${options.apiKey}`;
   try {
+    const timeoutSignal = AbortSignal.timeout(10_000);
+    const signal = options.signal ? AbortSignal.any([timeoutSignal, options.signal]) : timeoutSignal;
     const response = await fetch(`${options.baseUrl.replace(/\/$/, '')}/messages/count_tokens`, {
-      method: 'POST', headers, signal: AbortSignal.timeout(10_000),
+      method: 'POST', headers, signal,
       body: JSON.stringify({ model: options.model, system: systemText(options.input), messages: textMessages(options.input), tools: options.tools.map(tool => isRecord(tool) ? { name: tool.name, description: tool.description ?? '', input_schema: tool.parameters ?? {} } : tool) }),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -20,6 +22,7 @@ export async function countContextTokens(options: { baseUrl: string; apiKey?: st
     if (!isRecord(body) || !Number.isSafeInteger(body.input_tokens) || (body.input_tokens as number) < 0) throw new Error('invalid count response');
     return body.input_tokens as number;
   } catch (error) {
+    if (options.signal?.aborted) throw error;
     logWarn(`Context token count unavailable model=${options.model}; using size estimate`, error);
     return estimateContextTokens(options.input, options.tools);
   }

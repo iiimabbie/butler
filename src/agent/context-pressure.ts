@@ -23,7 +23,7 @@ export async function fitContext(store: Store, session: string, config: AgentCon
     localEstimate = estimateContextTokens(transcript.input, prepared.tools);
     const prior = store.contextUsage(session);
     if (prior && prior.model === config.model && prior.baseUrl === config.baseUrl) return Math.max(0, prior.inputTokens + localEstimate - prior.localCount);
-    return countContextTokens({ baseUrl: config.baseUrl, apiKey: config.apiKey, model: config.model, input: transcript.input, tools: prepared.tools });
+    return countContextTokens({ baseUrl: config.baseUrl, apiKey: config.apiKey, model: config.model, input: transcript.input, tools: prepared.tools, signal: config.signal });
   };
   let predicted = await predictInputTokens();
   let percent = Math.round(predicted / limit * 1000) / 10;
@@ -34,13 +34,13 @@ export async function fitContext(store: Store, session: string, config: AgentCon
       const progress = compactionProgress(config, 'compact_session');
       try {
         const previousCheckpoint = store.compactCheckpoint(session)?.throughMessageId;
-        const compactResult = await compactSession(store, session, { baseUrl: config.baseUrl, apiKey: config.apiKey, model: config.model, reasoningEffort: config.reasoningEffort, throughMessageId: safeBoundary, onStart: progress.start });
+        const compactResult = await compactSession(store, session, { baseUrl: config.baseUrl, apiKey: config.apiKey, model: config.model, reasoningEffort: config.reasoningEffort, throughMessageId: safeBoundary, signal: config.signal, onStart: progress.start });
         const checkpoint = store.compactCheckpoint(session);
         if (checkpoint && checkpoint.throughMessageId !== previousCheckpoint && compactResult.compressedMessages > 0) {
           store.clearContextUsage(session);
           // The checkpoint dropped the workspace snapshot and this request misses the cache anyway, so re-read the files now instead of breaking the cache again next ask.
-          const workspace = await loadWorkspaceContext(config.workspaceDirectory);
-          store.saveWorkspaceSnapshot(session, workspace);
+          const workspace = config.systemPrompt !== undefined ? { developer: [], background: [] } : await loadWorkspaceContext(config.workspaceDirectory);
+          if (config.systemPrompt === undefined) store.saveWorkspaceSnapshot(session, workspace);
           transcript.stableInput = [...(await promptPrefix(config, workspace)).input, ...prepared.openingInput, { role: 'user', content: `Prior conversation summary (historical background):\n${checkpoint.summary}` }];
           const checkpointIndex = storedHistory.findIndex(message => message.id === checkpoint.throughMessageId);
           const retained = transcript.liveGroups.filter(group => group.messageId === undefined || storedHistory.findIndex(message => message.id === group.messageId) > checkpointIndex);
@@ -51,6 +51,7 @@ export async function fitContext(store: Store, session: string, config: AgentCon
         }
         progress.end('completed');
       } catch (error) {
+        if (config.signal?.aborted) throw error;
         logWarn(`Automatic persistent compaction failed session=${session}`, error);
         progress.end('failed');
       }
@@ -67,7 +68,7 @@ export async function fitContext(store: Store, session: string, config: AgentCon
       const beforeGroups = transcript.liveGroups.length;
       const progress = compactionProgress(config, 'compact_live_groups');
       try {
-        const compacted = await compactLiveGroups({ baseUrl: config.baseUrl, apiKey: config.apiKey, model: config.model, reasoningEffort: config.reasoningEffort, groups: transcript.liveGroups, keepRecent, existingSummary: transcript.liveSummary.content, onStart: progress.start });
+        const compacted = await compactLiveGroups({ baseUrl: config.baseUrl, apiKey: config.apiKey, model: config.model, reasoningEffort: config.reasoningEffort, groups: transcript.liveGroups, keepRecent, existingSummary: transcript.liveSummary.content, signal: config.signal, onStart: progress.start });
         if (compacted.summary) {
           store.clearContextUsage(session);
           transcript.liveSummary.content = `Earlier completed in-memory interaction summary (volatile tool evidence; not a persistent checkpoint):\n${compacted.summary}`;
@@ -79,6 +80,7 @@ export async function fitContext(store: Store, session: string, config: AgentCon
         logTrace('context_live_compaction', { askId: config.askId, traceId: config.traceId, sessionId: session, turn, keepRecent, beforeTokens, afterTokens: predicted, beforeGroups, afterGroups: transcript.liveGroups.length, pressure: percent, budget: limit, summarized: Boolean(compacted.summary) });
         progress.end('completed');
       } catch (error) {
+        if (config.signal?.aborted) throw error;
         logWarn(`Automatic live compaction failed session=${session}`, error);
         progress.end('failed');
         // An unknown summary outcome must not trigger an automatic retry.

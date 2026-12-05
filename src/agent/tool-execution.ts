@@ -46,13 +46,17 @@ const validatedSchemas = new Map<string, { properties: Record<string, unknown>; 
   [...tools.filter(tool => /^(history_|journal_|memory_re)/.test(tool.name)), ...subagentDefinitions].map(tool => [tool.name, tool.parameters as { properties: Record<string, unknown>; required: string[] }]),
 );
 
-function subagentExecutor(store: Store, session: string, id: string, config: AgentConfig, model: string): (signal: AbortSignal, runId: string, taskText: string, resume: boolean) => Promise<string> {
+type RunAsk = (store: Store, session: string, config: AgentConfig) => Promise<string>;
+
+function subagentExecutor(store: Store, session: string, id: string, config: AgentConfig, model: string, runAsk: RunAsk): (signal: AbortSignal, runId: string, taskText: string, resume: boolean) => Promise<string> {
   return (signal, runId, _taskText, resume) => {
     if (!config.subagent || !config.subagentCoordinator) throw new Error('Subagent is unavailable in the current runtime');
     // A model switch queued during a run applies when the inbox resumes the thread.
     if (resume) model = store.getSubagentWindow(id, session)?.model ?? model;
     return runSubagent({
       baseUrl: config.baseUrl, apiKey: config.apiKey, store, parentSession: session, signal, model,
+      timeoutMs: config.timeoutMs, maxContextTokens: config.maxContextTokens, modelContextTokens: config.modelContextTokens,
+      webTools: config.webTools, runAsk,
       loadMessages: () => config.subagentCoordinator!.loadMessages(id, runId),
       consumeMessages: ids => config.subagentCoordinator!.consumeMessages(id, runId, ids),
       onActivity: patch => config.subagentCoordinator!.updateActivity(id, runId, patch),
@@ -60,7 +64,7 @@ function subagentExecutor(store: Store, session: string, id: string, config: Age
   };
 }
 
-export async function executeCall(store: Store, session: string, call: FunctionCall, config: AgentConfig, googleRuntime: GoogleToolRuntime | undefined, availableToolNames: ReadonlySet<string>, queueInput: (item: unknown) => void): Promise<unknown> {
+export async function executeCall(store: Store, session: string, call: FunctionCall, config: AgentConfig, googleRuntime: GoogleToolRuntime | undefined, availableToolNames: ReadonlySet<string>, queueInput: (item: unknown) => void, runAsk: RunAsk): Promise<unknown> {
   logInfo('tool_call', { tool: call.name, source: 'agent', sessionId: session, callId: call.call_id });
   let args: Record<string, unknown>;
   try {
@@ -88,12 +92,13 @@ export async function executeCall(store: Store, session: string, call: FunctionC
   emitProgress(config, { type: 'tool_start', callId: call.call_id, toolName: call.name, args: runtimeArgs, ...(label ? { description: label } : {}) });
   let result: unknown;
   try {
+    if (!availableToolNames.has(call.name)) throw new ToolUsageError(`Tool is unavailable: ${call.name}`);
     const schema = validatedSchemas.get(call.name);
     if (schema) runtimeArgs = validateToolArgs(schema.properties, schema.required, runtimeArgs);
     if (call.name === 'code_execute') {
       result = await executeCode(runtimeArgs, {
         availableToolNames, callId: call.call_id,
-        execute: (name, args, callId) => executeCall(store, session, { type: 'function_call', name, call_id: callId, arguments: JSON.stringify(args) }, config, googleRuntime, availableToolNames, queueInput),
+        execute: (name, args, callId) => executeCall(store, session, { type: 'function_call', name, call_id: callId, arguments: JSON.stringify(args) }, config, googleRuntime, availableToolNames, queueInput, runAsk),
       });
     } else if (call.name === 'subagent_run') {
       if (!config.subagent || !config.subagentCoordinator) throw new ToolUsageError('Subagent is unavailable');
@@ -104,7 +109,7 @@ export async function executeCall(store: Store, session: string, call: FunctionC
       try { if (!statSync(cwd).isDirectory()) throw new Error('Not a directory'); }
       catch { throw new ToolUsageError('Subagent cwd must be an absolute path to an existing directory'); }
       const windowId = store.createSubagentWindow(session, model, cwd, task);
-      result = config.subagentCoordinator.start({ id: windowId, parentSession: session, task: task.task, origin: config.subagentOrigin, execute: subagentExecutor(store, session, windowId, config, model) });
+      result = config.subagentCoordinator.start({ id: windowId, parentSession: session, task: task.task, origin: config.subagentOrigin, execute: subagentExecutor(store, session, windowId, config, model, runAsk) });
     } else if (call.name === 'subagent_list') {
       if (!config.subagentCoordinator) throw new ToolUsageError('Subagent is unavailable');
       result = { items: config.subagentCoordinator.list(session, (runtimeArgs.offset ?? 0) as number, (runtimeArgs.limit ?? 20) as number) };
@@ -121,7 +126,7 @@ export async function executeCall(store: Store, session: string, call: FunctionC
       if (!window) throw new ToolUsageError('Unknown subagent window for this parent session; use subagent_list to find the actual ID.');
       const model = await validateSubagentModel((runtimeArgs.model as string | undefined) ?? window.model, config.baseUrl, config.apiKey, config.subagent.blockedModels);
       store.setSubagentModel(window.id, model);
-      const resume = subagentExecutor(store, session, subagentId, config, model);
+      const resume = subagentExecutor(store, session, subagentId, config, model, runAsk);
       result = config.subagentCoordinator.message(subagentId, session, runtimeArgs.message as string, resume);
     } else if (call.name === 'memory_tags_list') {
       if (!config.hindsight) throw new ToolUsageError('Shared memory is unavailable');
@@ -168,10 +173,11 @@ export async function executeCall(store: Store, session: string, call: FunctionC
       result = await config.imageTools.execute(call.name, runtimeArgs);
       config.discordTools?.context.attachmentToolCallIds?.push(id);
     } else {
-      result = runTool(store, session, call.name, runtimeArgs, config.transcriptTimezone ?? DEFAULT_SCHEDULE_TIMEZONE);
+      result = runTool(store, session, call.name, runtimeArgs, config.transcriptTimezone ?? DEFAULT_SCHEDULE_TIMEZONE, config.systemPrompt !== undefined);
     }
   } catch (error) {
     if ((error as { auditPersistenceFailure?: boolean })?.auditPersistenceFailure) throw error;
+    if (config.signal?.aborted) throw error;
     if (error instanceof DiscordQuietRejection) logError(`Tool rejected by Discord without notification tool=${call.name} session=${session} audit=${id}`, error, { notify: false });
     else if (error instanceof WebPoolError && !error.notify) logWarn(`Web request ended tool=${call.name}`, undefined, { category: error.message });
     else if (error instanceof WebFetchExtractionError) logError(`Tool execution fallback available tool=${call.name} session=${session} audit=${id}`, error, { notify: false });
@@ -190,7 +196,7 @@ export async function executeCall(store: Store, session: string, call: FunctionC
   return { tool_history_id: id, ...asOutput(result) };
 }
 
-function runTool(store: Store, session: string, name: string, args: Record<string, unknown>, transcriptTimezone: string): unknown {
+function runTool(store: Store, session: string, name: string, args: Record<string, unknown>, transcriptTimezone: string, workerMode: boolean): unknown {
   if (name === 'journal_transcript_by_date') {
     const date = validateTranscriptDate(args.date);
     const { offset, limit } = pageArgs(args, 4000);
@@ -208,7 +214,7 @@ function runTool(store: Store, session: string, name: string, args: Record<strin
   if (name === 'history_get') {
     const id = args.id as string;
     const record = store.toolById(id);
-    if (!record) throw new ToolUsageError(`No tool history record ${id}`);
+    if (!record || (workerMode && record.session_id !== session)) throw new ToolUsageError(`No tool history record ${id}`);
     const { offset, limit } = pageArgs(args, 4000);
     return { ...record, result: resultPage(record.result, offset, limit), ...(['discord_attach_to_reply', 'image_generate', 'image_save'].includes(record.name) ? { delivery: store.attachmentDelivery(id) } : {}) };
   }
