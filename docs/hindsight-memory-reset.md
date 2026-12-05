@@ -1,12 +1,10 @@
 # Hindsight 設定備份與記憶清空小抄
 
-## 目前的設定備份
+## 設定備份說明
 
-- Bank：`Renee`
-- 2026-10-08 歷史設定快照已從版控移除；此文件不再提供備份檔連結。
-- 這份備份包含 bank 自訂設定、完整生效設定、名稱與性格參數，以及 directives／aliases／webhooks 資訊。
+- 執行清空腳本時會先自動備份當下的 bank 設定，並用該份備份重建 bank。
+- 備份包含 bank 自訂設定、完整生效設定、名稱與性格參數，以及 directives／aliases／webhooks 資訊。
 - 不含記憶、文件、observations 或知識頁內容；不能用來復原被刪除的記憶。
-- 原快照是 2026-10-08 的歷史設定資料；清空腳本執行時會另外備份當下設定，並用當下設定重建，不會自動套用舊設定。
 
 ## 清空後會留下什麼？
 
@@ -29,7 +27,7 @@
 先進入專案目錄：
 
 ```bash
-cd /home/iiimabbie/workspace/butler
+cd /path/to/butler
 ```
 
 ### 預覽：不刪資料
@@ -40,15 +38,15 @@ node scripts/clear-hindsight-memory.mjs
 
 預設從 .data/config.yaml 讀取 memory.bankId 與 memory.baseUrl，只查詢目標與資料數量，不建立備份、不修改服務。
 
-### 正式清空 Renee
+### 正式清空指定 bank
 
 **記憶刪除無法復原。設定備份不是記憶備份。**
 
 ```bash
 node scripts/clear-hindsight-memory.mjs \
-  --bank-id Renee \
+  --bank-id <bank-id> \
   --execute \
-  --confirm-bank Renee
+  --confirm-bank <bank-id>
 ```
 
 `--confirm-bank` 必須與目標 bank ID 完全相同。腳本不會自行停止或重啟 Butler。
@@ -93,8 +91,8 @@ node scripts/clear-memory-and-chats.mjs
 ```bash
 node scripts/clear-memory-and-chats.mjs \
   --execute \
-  --confirm-bank Renee \
-  --confirm-database /home/iiimabbie/workspace/butler/.data/butler.sqlite
+  --confirm-bank <bank-id> \
+  --confirm-database /path/to/butler/.data/butler.sqlite
 ```
 
 兩項確認都必須與目標 bank ID 和解析後的 SQLite 絕對路徑精確相同。此操作會呼叫 `DELETE /v1/default/banks/{bank_id}/memories`，不刪 bank。人物 markdown、workspace、附件及 journal 檔案、Discord 遠端訊息均不在清除範圍；排程內容及其他保留設定也可能仍包含過往資訊，因此這不是所有副本的全面抹除。清空來源後，日後 refresh mental model 可能因缺少原始來源而受到影響。核對保留資料時不比較由來源記憶即時計算的 `is_stale`，仍核對頁面／模型的 ID、內容與其他設定。

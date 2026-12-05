@@ -12,13 +12,13 @@ discord:
   # General channel membership and overrides live in .data/config/channels.yaml.
 
 llm:
-  baseUrl: https://your-cpa.example/v1
-  apiKey: YOUR_CPA_API_KEY
+  baseUrl: https://your-llm-endpoint.example/v1
+  apiKey: YOUR_LLM_API_KEY
   model: YOUR_CHAT_MODEL
   maxContextTokens: 150000
   requestTimeoutMs: 600000
   modelContextTokens:
-    gpt-6.1-sol: 272000
+    YOUR_CHAT_MODEL: 272000
 
 web:
   # All providers default to disabled. Enabling requires an API key and explicit daily request limit.
@@ -82,7 +82,7 @@ transcription:
 # Optional shared long-term memory.
 memory:
   baseUrl: http://127.0.0.1:18888
-  bankId: Renee
+  bankId: YOUR_MEMORY_BANK_ID
   timeoutMs: 30000
   # recallBudget: 2.00
   # reflectBudget: 2.00
@@ -91,21 +91,21 @@ memory:
 # Optional independent image generation endpoint. Only protocol: images is supported.
 # Both image tools use this endpoint/model and the per-channel /img_model override.
 image:
-  baseUrl: https://your-cpa.example/v1
+  baseUrl: https://your-llm-endpoint.example/v1
   apiKey: YOUR_IMAGE_API_KEY
-  model: gpt-image-2.5
+  model: YOUR_IMAGE_MODEL
   protocol: images
   timeoutMs: 300000
   # Optional path (relative to the project root); when set, image_generate with self=true always includes this reference.
-  identityReferencePath: workspace/renee/appearance-reference.png
+  identityReferencePath: workspace/identity/appearance-reference.png
 
 # Optional background subagent (Codex CLI). Butler picks the model per task from the LLM endpoint's model list.
 subagent:
   # toolsEnabled: true  # hot-reloadable; false hides and rejects parent management tools
-  # blockedModels: claude,opus,fable,sol,astra,argon,carbon  # hot-reloadable, comma-separated IDs or name segments; hidden and rejected for subagents
+  # blockedModels: opus,pro  # hot-reloadable, comma-separated IDs or name segments; hidden and rejected for subagents
 
 # Optional default timezone for cron and reminder creation, and default model for schedule runs
 # (a schedule's own model wins; without either, runs use the output channel's model). Hot-reloadable.
 schedule:
   timezone: Asia/Taipei
-  # model: gpt-6.1-terra
+  # model: YOUR_SCHEDULE_MODEL

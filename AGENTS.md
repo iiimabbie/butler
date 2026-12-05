@@ -1,6 +1,6 @@
 # Repository Instructions
 
-Before implementing, investigating or reviewing code here, read and follow `/home/iiimabbie/workspace/butler/workspace/guides/coding-standards.md` in full. This file only adds what is specific to Butler.
+Before implementing, investigating or reviewing code here, read and follow `workspace/guides/coding-standards.md` in full (if present). This file only adds what is specific to Butler.
 
 ## Project Hygiene
 
