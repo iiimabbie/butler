@@ -27,7 +27,7 @@ export interface Message {
 
 export interface ForwardedMessage { authorId?: string; authorName?: string; channelId?: string; discordMessageId?: string; eventTime?: string; content?: string; }
 export interface MessageSource {
-  authorId?: string; authorName?: string; isBot?: boolean; webhookId?: string; sourceKind?: 'discord_external' | 'discord_fetched' | 'butler_reply' | 'butler_tool_message' | 'scheduled_input' | 'subagent_event' | 'deployment_result' | 'notification' | 'session_handoff' | 'unknown'; channelId?: string; discordMessageId?: string; eventTime?: string; replyToMessageId?: string; replyToChannelId?: string; forwardedMessage?: ForwardedMessage;
+  authorId?: string; authorName?: string; isBot?: boolean; webhookId?: string; sourceKind?: 'discord_external' | 'discord_fetched' | 'butler_reply' | 'butler_tool_message' | 'scheduled_input' | 'subagent_event' | 'subagent_input' | 'subagent_reply' | 'deployment_result' | 'notification' | 'session_handoff' | 'unknown'; channelId?: string; discordMessageId?: string; eventTime?: string; replyToMessageId?: string; replyToChannelId?: string; forwardedMessage?: ForwardedMessage;
 }
 
 export type NotificationStatus = 'pending' | 'processing' | 'completed' | 'unknown';
@@ -208,7 +208,7 @@ export class Store implements SchedulerStore {
         const existing = this.discordMessageId(source.discordMessageId);
         if (existing) { this.db.exec('COMMIT'); return { message: this.message(existing)!, created: false }; }
       }
-      const memoryTracked = source.sourceKind !== 'subagent_event' && source.sourceKind !== 'scheduled_input' && source.sourceKind !== 'notification' && source.sourceKind !== 'session_handoff' && source.sourceKind !== 'deployment_result';
+      const memoryTracked = source.sourceKind !== 'subagent_event' && source.sourceKind !== 'subagent_input' && source.sourceKind !== 'subagent_reply' && source.sourceKind !== 'scheduled_input' && source.sourceKind !== 'notification' && source.sourceKind !== 'session_handoff' && source.sourceKind !== 'deployment_result';
       this.insertMessage(message, memoryTracked ? (canWrite ? 'pending' : 'suppressed') : null);
       const insertAttachment = this.db.prepare('INSERT INTO message_input_attachments(message_id,attachment_id,filename,mime_type,local_path,status,error,origin,memory_document_id,transcript,transcription_error) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
       for (const attachment of attachments) insertAttachment.run(message.id, attachment.attachmentId, attachment.filename, attachment.mimeType, storedPath(attachment.localPath), attachment.status, attachment.error ?? null, attachment.origin ?? null, attachment.memoryDocumentId ?? null, attachment.transcript ?? null, attachment.transcriptionError ?? null);

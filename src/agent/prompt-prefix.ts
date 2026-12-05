@@ -33,6 +33,20 @@ function addProgressLabelSchema(tool: { [key: string]: unknown; parameters: Reco
 
 /** The prompt prefix built from code, workspace files and available tools, before any session history. */
 export async function promptPrefix(config: AgentConfig, workspace: WorkspaceContext): Promise<{ input: unknown[]; tools: Array<Record<string, unknown>>; googleRuntime?: GoogleToolRuntime }> {
+  if (config.systemPrompt !== undefined) {
+    const workerTools = [
+      ...tools.filter(tool => tool.name === 'code_execute' || tool.name === 'history_get'),
+      ...(config.localTools?.definitions ?? []),
+      ...(config.webTools?.definitions ?? []),
+    ].map(tool => preserveOptionalToolArguments(tool as Record<string, unknown>));
+    return {
+      input: [
+        { role: 'developer', content: config.systemPrompt },
+        { role: 'developer', content: `Current model: ${config.model}.` },
+      ],
+      tools: workerTools,
+    };
+  }
   const runtimeInput: unknown[] = [
     { role: 'developer', content: `Current model: ${config.model}.` },
     // Instructions stay in this fixed prefix: a developer item later in the conversation is hoisted to the front by Claude translation and changes the cached prefix every message.

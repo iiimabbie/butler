@@ -52,6 +52,9 @@ export interface AgentConfig {
   imageTools?: ImageToolRuntime;
   hledgerTools?: HledgerRuntime;
   reasoningEffort?: ReasoningEffort;
+  systemPrompt?: string;
+  signal?: AbortSignal;
+  onTurn?: (turn: number) => void;
   onProgress?: (event: ProgressEvent) => void;
   onResponseReady?: (text: string) => Promise<void>;
   discordContext?: { channelId: string; messageId?: string; requesterId?: string };
@@ -90,13 +93,17 @@ export async function ask(store: Store, session: string, config: AgentConfig): P
       toolOwnerId = steer.id;
     };
     for (let turn = 0; ; turn++) {
+      config.signal?.throwIfAborted();
+      config.onTurn?.(turn + 1);
       const steered = await config.consumeSteer?.();
       if (steered) { resumeToolUse(); await acceptSteer(steered, turn, 'consumed'); }
       const toolChoice: 'none' | { type: 'function'; name: string } | undefined = forceImageSave ? { type: 'function', name: 'image_save' } : recovery.finalTextOnly ? 'none' : undefined;
       if (forceImageSave) imageSaveRequiredAttempted = true;
       forceImageSave = false;
       const budget = await fitContext(store, session, config, prepared, turn);
+      config.signal?.throwIfAborted();
       const { body, raw, requestId, httpStatus } = await requestTurn(store, session, config, { turn, input, tools: availableTools, toolChoice, hasReadyAttachments: transcript.contextMessages.some(message => message.attachments.some(file => file.status === 'ready')), localEstimate: budget.localEstimate, contextLimit: budget.limit, limitSource: budget.limitSource });
+      config.signal?.throwIfAborted();
       const calls = body.output.filter(isFunctionCall);
       // Renamed in place, so the replayed history carries the original name for CPA to disguise again.
       for (const call of calls) {
@@ -180,7 +187,7 @@ export async function ask(store: Store, session: string, config: AgentConfig): P
         logTrace('model_tool_start', toolTrace);
         let returned = false;
         try {
-          const output = await executeCall(store, session, call, config, googleRuntime, availableToolNames, item => transcript.pendingLocalInput.push(item));
+          const output = await executeCall(store, session, call, config, googleRuntime, availableToolNames, item => transcript.pendingLocalInput.push(item), ask);
           returned = true;
           return output;
         } finally {
@@ -199,8 +206,13 @@ export async function ask(store: Store, session: string, config: AgentConfig): P
       // Read-only batches run concurrently; a batch with any other tool keeps the model's order.
       if (calls.length > 1 && calls.every(call => readOnlyTools.has(call.name))) {
         const outputs = await Promise.all(calls.map(runCall));
+        config.signal?.throwIfAborted();
         for (const [index, call] of calls.entries()) await appendOutput(call, outputs[index]);
-      } else for (const call of calls) await appendOutput(call, await runCall(call));
+      } else for (const call of calls) {
+        config.signal?.throwIfAborted();
+        await appendOutput(call, await runCall(call));
+      }
+      config.signal?.throwIfAborted();
       // After every call output, so toolWork replays in sent order; a reply without calls gets the pending image_save reminder instead.
       input.push(...nativeImageNotices);
       const toolGroup = input.slice(responseInputStart);

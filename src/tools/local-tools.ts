@@ -30,7 +30,7 @@ const definitions = [
 ];
 
 export class LocalToolRuntime {
-  readonly definitions = definitions;
+  readonly definitions: typeof definitions;
   private readonly processes = new LocalProcesses();
   private closed = false;
   private pendingDeploy?: { channelId: string };
@@ -38,7 +38,13 @@ export class LocalToolRuntime {
   private deployTimer?: ReturnType<typeof setTimeout>;
   private deployIdle!: () => boolean;
   private deployNotify!: (channelId: string, text: string) => Promise<void>;
-  private readonly root = projectRoot;
+  private readonly root: string;
+  private readonly allowDeploy: boolean;
+  constructor(options: { root?: string; allowDeploy?: boolean } = {}) {
+    this.root = options.root ?? projectRoot;
+    this.allowDeploy = options.allowDeploy ?? true;
+    this.definitions = this.allowDeploy ? definitions : definitions.filter(tool => tool.name !== 'butler_deploy');
+  }
   setDeployHooks(hooks: { idle: () => boolean; notify: (channelId: string, text: string) => Promise<void> }) { this.deployIdle = hooks.idle; this.deployNotify = hooks.notify; }
   startQueuedDeploy() {
     if (!this.pendingDeploy || this.deployRunning || this.closed || !this.deployIdle()) return;
@@ -87,6 +93,7 @@ export class LocalToolRuntime {
   async execute(name: string, args: Record<string, unknown>, deploy?: { channelId?: string; queueInput?: (item: unknown) => void }): Promise<unknown> {
     if (this.closed) throw new Error('Local runtime is closing');
     if (name === 'butler_deploy') {
+      if (!this.allowDeploy) throw new ToolUsageError('butler_deploy is unavailable in this runtime');
       if (!deploy?.channelId) throw new ToolUsageError('Deployment needs a Discord channel to report to');
       if (!this.pendingDeploy && !this.deployRunning) this.pendingDeploy = { channelId: deploy.channelId };
       return { accepted: true, status: 'queued', starts_after: 'this reply and other queued work finish', steps: 'build, then restart', result_reported_in: this.pendingDeploy?.channelId ?? this.deployRunning };

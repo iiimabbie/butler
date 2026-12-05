@@ -11,6 +11,7 @@ export interface CompactOptions {
   model: string;
   reasoningEffort?: ReasoningEffort;
   throughMessageId?: string;
+  signal?: AbortSignal;
   onStart?: () => void;
 }
 
@@ -68,8 +69,13 @@ async function requestSummary(options: CompactOptions, history: string, existing
   if (options.apiKey) headers.authorization = `Bearer ${options.apiKey}`;
   let response: Response;
   try {
-    response = await fetch(`${options.baseUrl.replace(/\/$/, '')}/responses`, { method: 'POST', headers, signal: AbortSignal.timeout(60_000), body: JSON.stringify({ model: options.model, input: [{ role: 'user', content: prompt }], tools: [], ...(options.reasoningEffort === undefined || options.reasoningEffort === 'auto' ? {} : { reasoning: { effort: options.reasoningEffort } }), store: false }) });
-  } catch { throw new Error('Compaction request outcome is unknown; existing context was preserved and it was not retried'); }
+    const timeoutSignal = AbortSignal.timeout(60_000);
+    const signal = options.signal ? AbortSignal.any([timeoutSignal, options.signal]) : timeoutSignal;
+    response = await fetch(`${options.baseUrl.replace(/\/$/, '')}/responses`, { method: 'POST', headers, signal, body: JSON.stringify({ model: options.model, input: [{ role: 'user', content: prompt }], tools: [], ...(options.reasoningEffort === undefined || options.reasoningEffort === 'auto' ? {} : { reasoning: { effort: options.reasoningEffort } }), store: false }) });
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new Error('Compaction request outcome is unknown; existing context was preserved and it was not retried');
+  }
   const raw: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error(`Compaction request failed with HTTP ${response.status}; existing context was preserved`);
   if (isRecord(raw) && raw.status !== undefined && raw.status !== 'completed') throw new Error(`Compaction response status ${String(raw.status)} is incomplete; existing context was preserved`);

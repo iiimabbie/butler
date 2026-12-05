@@ -82,7 +82,7 @@ export async function prepareAsk(store: Store, session: string, config: AgentCon
     }
   }
   if (opening) sessionMessages = sessionMessages.filter(message => message.source.discordMessageId !== opening.messageId || storedInput.id === message.id);
-  let workspace = store.workspaceSnapshot(session);
+  let workspace = config.systemPrompt !== undefined ? { developer: [], background: [] } : store.workspaceSnapshot(session);
   if (!workspace) { workspace = await loadWorkspaceContext(config.workspaceDirectory); store.saveWorkspaceSnapshot(session, workspace); }
   const { input: prefixInput, tools, googleRuntime } = await promptPrefix(config, workspace);
   const savedAskContexts = store.askContexts(sessionMessages.filter(message => storedInput.id !== message.id).map(message => message.id));

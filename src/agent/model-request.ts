@@ -21,11 +21,13 @@ export function logTrace(event: string, fields: Record<string, unknown>): void {
 export async function requestModel(options: {
   url: string; headers: Record<string, string>; body: string; session: string;
   model: string; turn: number; timeoutMs: number;
+  signal?: AbortSignal;
   askId?: string; traceId?: string; requestId?: string;
 }): Promise<{ response: Response; raw: unknown; requestId: string }> {
   const requestId = options.requestId ?? randomUUID();
   const started = performance.now();
-  const signal = AbortSignal.timeout(options.timeoutMs);
+  const timeoutSignal = AbortSignal.timeout(options.timeoutMs);
+  const signal = options.signal ? AbortSignal.any([timeoutSignal, options.signal]) : timeoutSignal;
   const emit = (event: Record<string, unknown>) => { const { event: name, timestamp: _timestamp, ...fields } = event; if (name === 'failed') logError('Model HTTP request failed', undefined, { notify: false, fields }); else logInfo(`model_http_${String(name)}`, fields); };
   const metadata = { instanceId: traceInstanceId, requestId, ...(options.askId ? { askId: options.askId } : {}), ...(options.traceId ? { traceId: options.traceId } : {}), session: options.session, model: options.model, turn: options.turn, timeoutMs: options.timeoutMs, requestBytes: Buffer.byteLength(options.body) };
   const log = (event: Record<string, unknown>) => {
@@ -51,7 +53,7 @@ export async function requestModel(options: {
     log({ event: response.ok && validJson ? 'complete' : 'failed', status: response.status, upstreamRequestId, headersMs, bodyMs, responseBytes: Buffer.byteLength(text), validJson, ...(response.ok && validJson ? {} : { errorType: response.ok ? 'invalid_json' : 'http_error' }) });
     return { response, raw, requestId };
   } catch (error) {
-    log({ event: 'failed', stage, status: response?.status ?? null, headersMs, bodyMs, timedOut: signal.aborted && signal.reason?.name === 'TimeoutError', errorType: error instanceof Error ? error.name : 'unknown' });
+    log({ event: 'failed', stage, status: response?.status ?? null, headersMs, bodyMs, timedOut: timeoutSignal.aborted, errorType: error instanceof Error ? error.name : 'unknown' });
     // Preserve the original error, including a timeout while reading the body.
     throw error;
   }
@@ -90,7 +92,7 @@ export async function requestTurn(store: Store, session: string, config: AgentCo
   store.saveModelRequest({ requestId, sessionId: session, askId: config.askId, traceId: config.traceId, turn: request.turn, bodyJson: JSON.stringify({ redacted: true, body: redactAttachmentPayload(JSON.parse(requestBody)) }) });
   let result: Awaited<ReturnType<typeof requestModel>>;
   try {
-    result = await requestModel({ url: `${config.baseUrl.replace(/\/$/, '')}/responses`, headers, body: requestBody, session, model: config.model, turn: request.turn, timeoutMs: config.timeoutMs, askId: config.askId, traceId: config.traceId, requestId });
+    result = await requestModel({ url: `${config.baseUrl.replace(/\/$/, '')}/responses`, headers, body: requestBody, session, model: config.model, turn: request.turn, timeoutMs: config.timeoutMs, signal: config.signal, askId: config.askId, traceId: config.traceId, requestId });
   } catch (error) {
     store.finishModelRequest(requestId, { errorType: error instanceof Error ? error.name : 'unknown' });
     throw error;
