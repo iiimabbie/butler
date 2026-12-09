@@ -15,14 +15,21 @@ export class WebFetchExtractionError extends Error {
     this.name = 'WebFetchExtractionError';
   }
 }
-export function isHttp429(value: unknown, depth = 0): boolean {
+const LLM_VERIFY_ACCOUNT_403 = /\bLLM\s+HTTP\s+403\b[^\n]*Verify your account to continue/i;
+
+function matchesSilentMentionMessage(text: string): boolean {
+  return /\bHTTP\s+429\b/i.test(text) || /^429\b/.test(text) || LLM_VERIFY_ACCOUNT_403.test(text);
+}
+
+/** Errors that still post to the error webhook but should not ping the configured mention user. */
+export function isSilentMentionError(value: unknown, depth = 0): boolean {
   if (depth > 4) return false;
-  if (typeof value === 'string') return /\bHTTP\s+429\b/i.test(value) || /^429\b/.test(value);
+  if (typeof value === 'string') return matchesSilentMentionMessage(value);
   if (typeof value !== 'object' || value === null) return false;
   const record = value as { status?: unknown; statusCode?: unknown; message?: unknown; cause?: unknown };
   if (record.status === 429 || record.status === '429' || record.statusCode === 429 || record.statusCode === '429') return true;
-  if (typeof record.message === 'string' && (/\bHTTP\s+429\b/i.test(record.message) || /^429\b/.test(record.message))) return true;
-  return 'cause' in record && isHttp429(record.cause, depth + 1);
+  if (typeof record.message === 'string' && matchesSilentMentionMessage(record.message)) return true;
+  return 'cause' in record && isSilentMentionError(record.cause, depth + 1);
 }
 
 /** Discord rejected the request because of its input or target (unknown emoji, deleted message); the caller sees it, the owner is not notified. */

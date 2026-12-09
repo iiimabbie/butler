@@ -27,7 +27,7 @@ import { hasAnsiProgress } from './discord-ansi.js';
 import type { SessionOpeningContext } from '../store.js';
 import type { MemoryCoordinator } from '../memory/memory-coordinator.js';
 import { logError, logInfo, logWarn, withoutLogMention } from '../log.js';
-import { isHttp429, ToolUsageError } from '../tools/tool-errors.js';
+import { ToolUsageError } from '../tools/tool-errors.js';
 import { SubagentCoordinator, type SubagentEvent } from '../subagent/subagent-coordinator.js';
 import { logTrace, traceTextMetadata } from '../agent/model-request.js';
 
@@ -257,7 +257,7 @@ class DiscordHandler {
           askSucceeded = true;
         } catch (error) {
           const failureKind = error instanceof AttachmentInputError ? ` (${error.code}${error.code === 'request_rejected' && error.status ? ` HTTP ${error.status}` : ''})` : '';
-          logError(`Discord message ask failed${failureKind} channel=${message.channelId} message=${message.messageId ?? 'unknown'}`, error, { mention: !isHttp429(failureKind), deduplicationKey: `Discord message ask failed${failureKind} channel=${message.channelId}` });
+          logError(`Discord message ask failed${failureKind} channel=${message.channelId} message=${message.messageId ?? 'unknown'}`, error, { deduplicationKey: `Discord message ask failed${failureKind} channel=${message.channelId}` });
           const pending = this.pendingSteer.get(message.channelId) ?? [];
           logTrace('steer_queue_discard', { askId, traceId, sessionId: stored.sessionId, count: pending.length, reason: 'ask_error_cleanup' });
           pending.splice(0);
