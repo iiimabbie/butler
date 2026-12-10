@@ -15,20 +15,16 @@ export class WebFetchExtractionError extends Error {
     this.name = 'WebFetchExtractionError';
   }
 }
-const LLM_VERIFY_ACCOUNT_403 = /\bLLM\s+HTTP\s+403\b[^\n]*Verify your account to continue/i;
-
-function matchesSilentMentionMessage(text: string): boolean {
-  return /\bHTTP\s+429\b/i.test(text) || /^429\b/.test(text) || LLM_VERIFY_ACCOUNT_403.test(text);
-}
+const SILENT_MENTION_MESSAGE = /\bHTTP\s+429\b|^429\b|\bLLM\s+HTTP\s+403\b|Compaction request failed with HTTP\s+403\b/i;
 
 /** Errors that still post to the error webhook but should not ping the configured mention user. */
 export function isSilentMentionError(value: unknown, depth = 0): boolean {
   if (depth > 4) return false;
-  if (typeof value === 'string') return matchesSilentMentionMessage(value);
+  if (typeof value === 'string') return SILENT_MENTION_MESSAGE.test(value);
   if (typeof value !== 'object' || value === null) return false;
   const record = value as { status?: unknown; statusCode?: unknown; message?: unknown; cause?: unknown };
   if (record.status === 429 || record.status === '429' || record.statusCode === 429 || record.statusCode === '429') return true;
-  if (typeof record.message === 'string' && matchesSilentMentionMessage(record.message)) return true;
+  if (typeof record.message === 'string' && SILENT_MENTION_MESSAGE.test(record.message)) return true;
   return 'cause' in record && isSilentMentionError(record.cause, depth + 1);
 }
 
