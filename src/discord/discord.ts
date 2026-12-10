@@ -981,17 +981,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   });
   store.setExternalChannelStopHooks({ canStop: id => handler.canStopChannel(id) });
   let discordReady = false;
-  let notificationTimer: ReturnType<typeof setTimeout> | undefined;
   let mailWatcher: MailWatcher | undefined;
-  const scheduleNotificationBatch = () => {
-    const next = new Date();
-    next.setMinutes(60, 0, 0);
-    notificationTimer = setTimeout(() => {
-      try { handler.enqueueNotifications(); }
-      catch (error) { logError('Notification batch scheduling failed', error); }
-      scheduleNotificationBatch();
-    }, next.getTime() - Date.now());
-  };
   const syncGuildCommands = async (guildIds: string[], scope: 'startup' | 'guild_join') => {
     await overwriteGuildCommands(client, guildIds);
     logInfo('Discord slash command sync complete', { scope, guildCount: guildIds.length });
@@ -1003,7 +993,6 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   client.once('clientReady', readyClient => {
     discordReady = true;
     handler.setBotIdentity(readyClient.user.id, readyClient.user.globalName ?? readyClient.user.username);
-    if (settings.notifications || settings.mail?.accounts.length) scheduleNotificationBatch();
     if (settings.mail && settings.google) mailWatcher = new MailWatcher(settings.mail.accounts, googleAuth, store, () => handler.enqueueNotifications());
     logInfo('Discord ready', { botId: readyClient.user.id });
     void syncGuildCommands([...readyClient.guilds.cache.keys()], 'startup').catch(error => reportCommandSyncFailure('startup', error));
@@ -1051,7 +1040,6 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   const shutdown = (): Promise<void> => {
     if (shutdownPromise) return shutdownPromise;
     closed = true;
-    clearTimeout(notificationTimer);
     shutdownPromise = (async () => {
       try { await closeNotifications?.(); } catch (error) { logError('Notification listener shutdown failed', error); }
       closeNotifications = undefined;
@@ -1072,8 +1060,9 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
     if (settings.notifications) {
       try {
         const intake = await startNotificationListener(settings.notifications, payload => {
-          const result = store.acceptNotification(payload);
-          if (!result.duplicate && isImmediateNotification(payload)) handler.enqueueNotifications();
+          const immediate = isImmediateNotification(payload);
+          const result = store.acceptNotification(payload, immediate ? 'pending' : 'completed');
+          if (!result.duplicate && immediate) handler.enqueueNotifications();
           return result;
         });
         if (closed) { await intake.close(); return; }

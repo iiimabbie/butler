@@ -530,7 +530,7 @@ export class Store implements SchedulerStore {
     this.db.prepare('INSERT INTO mail_watch_state(account,uid_validity,last_uid) VALUES(?,?,?) ON CONFLICT(account) DO UPDATE SET uid_validity=excluded.uid_validity,last_uid=excluded.last_uid').run(account, uidValidity, lastUid);
   }
 
-  acceptNotification(payload: NotificationPayload): { duplicate: boolean; status: NotificationStatus } {
+  acceptNotification(payload: NotificationPayload, initialStatus: 'pending' | 'completed' = 'pending'): { duplicate: boolean; status: NotificationStatus } {
     const { id, source, title, body, occurred_at } = payload;
     const content = JSON.stringify({ id, source, title, body, occurred_at });
     const now = new Date().toISOString();
@@ -538,9 +538,9 @@ export class Store implements SchedulerStore {
     try {
       const existing = this.db.prepare('SELECT payload_json,status FROM notification_events WHERE id=?').get(id) as { payload_json: string; status: NotificationStatus } | undefined;
       if (existing && existing.payload_json !== content) throw new NotificationConflictError();
-      if (!existing) this.db.prepare("INSERT INTO notification_events(id,payload_json,status,created_at,updated_at) VALUES(?,?,'pending',?,?)").run(id, content, now, now);
+      if (!existing) this.db.prepare('INSERT INTO notification_events(id,payload_json,status,created_at,updated_at) VALUES(?,?,?,?,?)').run(id, content, initialStatus, now, now);
       this.db.exec('COMMIT');
-      return { duplicate: Boolean(existing), status: existing?.status ?? 'pending' };
+      return { duplicate: Boolean(existing), status: existing?.status ?? initialStatus };
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
 
