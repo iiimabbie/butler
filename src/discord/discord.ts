@@ -622,7 +622,7 @@ class DiscordHandler {
   }
 
   enqueueNotifications(): void {
-    const channelId = this.getRuntime().settings.discord?.notificationChannelId;
+    const channelId = this.getRuntime().settings.mail?.channelId;
     if (this.stopping || !this.botIdentity || !channelId || !this.store.hasPendingNotifications()) return;
     const work = async () => {
       if (this.stopping) return;

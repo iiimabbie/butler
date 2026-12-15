@@ -14,8 +14,8 @@ export type GoogleClientConfig = { clientId: string; clientSecret: string };
 export type NotificationConfig = { host: string; port: number; bearerToken: string };
 export type ButlerConfig = {
   notifications?: NotificationConfig;
-  mail?: { accounts: Array<{ email: string; delaySeconds?: number }> };
-  discord?: { token?: string; ownerId?: string; errorWebhookUrl?: string; errorWebhookMentionUserId?: string; errorWebhookThreadId?: string; errorWebhookModel?: string; notificationChannelId?: string };
+  mail?: { channelId: string; accounts: Array<{ email: string; delaySeconds?: number }> };
+  discord?: { token?: string; ownerId?: string; errorWebhookUrl?: string; errorWebhookMentionUserId?: string; errorWebhookThreadId?: string; errorWebhookModel?: string };
   llm?: { baseUrl?: string; apiKey?: string; model?: string; maxContextTokens?: number; modelContextTokens?: Record<string, number>; requestTimeoutMs?: number };
   web?: WebConfig;
   hledger?: { enabled: boolean };
@@ -67,9 +67,7 @@ function validateConfig(raw: unknown): ButlerConfig {
       if (errorWebhookMentionUserId !== undefined && !/^\d+$/.test(errorWebhookMentionUserId)) throw new Error('Butler config discord.errorWebhookMentionUserId must be a numeric Discord user ID');
       const errorWebhookThreadId = string('errorWebhookThreadId');
       if (errorWebhookThreadId !== undefined && !/^\d+$/.test(errorWebhookThreadId)) throw new Error('Butler config discord.errorWebhookThreadId must be a numeric Discord thread ID');
-      const notificationChannelId = string('notificationChannelId');
-      if (notificationChannelId !== undefined && !/^\d{17,20}$/.test(notificationChannelId)) throw new Error('Butler config discord.notificationChannelId must be a Discord channel ID');
-      config.discord = { token: string('token'), ownerId: string('ownerId'), errorWebhookUrl, errorWebhookMentionUserId, errorWebhookThreadId, errorWebhookModel: string('errorWebhookModel'), notificationChannelId };
+      config.discord = { token: string('token'), ownerId: string('ownerId'), errorWebhookUrl, errorWebhookMentionUserId, errorWebhookThreadId, errorWebhookModel: string('errorWebhookModel') };
     } else if (name === 'llm') {
       const baseUrl = string('baseUrl');
       if (baseUrl !== undefined) validateHttpUrl(baseUrl, 'llm.baseUrl');
@@ -144,6 +142,8 @@ function validateConfig(raw: unknown): ButlerConfig {
       if (blockedModels !== undefined && typeof blockedModels !== 'string') throw new Error('Butler config subagent.blockedModels must be a comma-separated string');
       config.subagent = { toolsEnabled: (toolsEnabled as boolean | undefined) ?? true, blockedModels: [...new Set(((blockedModels as string | undefined) ?? '').split(',').map(item => item.trim().toLowerCase()).filter(Boolean))] };
     } else if (name === 'mail') {
+      const channelId = requireSetting(string('channelId'), 'mail.channelId');
+      if (!/^\d{17,20}$/.test(channelId)) throw new Error('Butler config mail.channelId must be a Discord channel ID');
       if (!Array.isArray(section.accounts)) throw new Error('Butler config mail.accounts must be an array');
       const accounts = section.accounts.map((account: unknown) => {
         if (!isRecord(account) || typeof account.email !== 'string' || !account.email.trim()) throw new Error('Butler config mail.accounts email must be a nonempty string');
@@ -152,7 +152,7 @@ function validateConfig(raw: unknown): ButlerConfig {
         return { email: account.email.trim(), delaySeconds: delay as number };
       });
       if (new Set(accounts.map(account => account.email.toLowerCase())).size !== accounts.length) throw new Error('Butler config mail.accounts must contain unique emails');
-      config.mail = { accounts };
+      config.mail = { channelId, accounts };
     } else if (name === 'notifications') {
       const host = requireSetting(string('host'), 'notifications.host');
       const port = section.port;
@@ -170,7 +170,6 @@ function validateConfig(raw: unknown): ButlerConfig {
       config.ui = { port, publicOrigin, cookiePath };
     }
   }
-  if (config.mail?.accounts.length && !config.discord?.notificationChannelId) throw new Error('Butler config discord.notificationChannelId is required when mail is configured');
   return config;
 }
 
@@ -189,7 +188,7 @@ function validateHttpUrl(value: string, field: string): URL {
 
 
 const coldPaths = [
-  'discord.token', 'discord.ownerId', 'discord.notificationChannelId', 'ui', 'google', 'notifications', 'mail',
+  'discord.token', 'discord.ownerId', 'ui', 'google', 'notifications', 'mail',
   'memory.enabled', 'memory.baseUrl', 'memory.bankId',
 ] as const;
 function valueAt(config: ButlerConfig, path: string): unknown {
