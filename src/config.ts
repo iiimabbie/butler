@@ -15,7 +15,7 @@ export type NotificationConfig = { host: string; port: number; bearerToken: stri
 export type ButlerConfig = {
   notifications?: NotificationConfig;
   mail?: { accounts: Array<{ email: string; delaySeconds?: number }> };
-  discord?: { token?: string; ownerId?: string; errorWebhookUrl?: string; errorWebhookMentionUserId?: string; errorWebhookThreadId?: string; errorWebhookModel?: string; notificationChannelId?: string; notificationModel?: string };
+  discord?: { token?: string; ownerId?: string; errorWebhookUrl?: string; errorWebhookMentionUserId?: string; errorWebhookThreadId?: string; errorWebhookModel?: string };
   llm?: { baseUrl?: string; apiKey?: string; model?: string; maxContextTokens?: number; modelContextTokens?: Record<string, number>; requestTimeoutMs?: number };
   web?: WebConfig;
   hledger?: { enabled: boolean };
@@ -30,12 +30,11 @@ export type ButlerConfig = {
 
 export type FixedChannel = { id: string; model?: string };
 
-// Channels whose policy comes from config.yaml rather than channels.yaml: the error webhook thread and the phone notification channel.
+// Channel whose policy comes from config.yaml rather than channels.yaml: the error webhook thread.
 export function configuredFixedChannels(config: ButlerConfig): FixedChannel[] {
   const discord = config.discord;
   return [
     ...(discord?.errorWebhookUrl && discord.errorWebhookThreadId ? [{ id: discord.errorWebhookThreadId, model: discord.errorWebhookModel }] : []),
-    ...(discord?.notificationChannelId ? [{ id: discord.notificationChannelId, model: discord.notificationModel }] : []),
   ];
 }
 
@@ -68,9 +67,7 @@ function validateConfig(raw: unknown): ButlerConfig {
       if (errorWebhookMentionUserId !== undefined && !/^\d+$/.test(errorWebhookMentionUserId)) throw new Error('Butler config discord.errorWebhookMentionUserId must be a numeric Discord user ID');
       const errorWebhookThreadId = string('errorWebhookThreadId');
       if (errorWebhookThreadId !== undefined && !/^\d+$/.test(errorWebhookThreadId)) throw new Error('Butler config discord.errorWebhookThreadId must be a numeric Discord thread ID');
-      const notificationChannelId = string('notificationChannelId');
-      if (notificationChannelId !== undefined && !/^\d{17,20}$/.test(notificationChannelId)) throw new Error('Butler config discord.notificationChannelId must be a Discord channel ID');
-      config.discord = { token: string('token'), ownerId: string('ownerId'), errorWebhookUrl, errorWebhookMentionUserId, errorWebhookThreadId, errorWebhookModel: string('errorWebhookModel'), notificationChannelId, notificationModel: string('notificationModel') };
+      config.discord = { token: string('token'), ownerId: string('ownerId'), errorWebhookUrl, errorWebhookMentionUserId, errorWebhookThreadId, errorWebhookModel: string('errorWebhookModel') };
     } else if (name === 'llm') {
       const baseUrl = string('baseUrl');
       if (baseUrl !== undefined) validateHttpUrl(baseUrl, 'llm.baseUrl');
@@ -171,7 +168,6 @@ function validateConfig(raw: unknown): ButlerConfig {
       config.ui = { port, publicOrigin, cookiePath };
     }
   }
-  if ((config.notifications || config.mail?.accounts.length) && !config.discord?.notificationChannelId) throw new Error('Butler config discord.notificationChannelId is required when notifications or mail is configured');
   return config;
 }
 
@@ -190,7 +186,7 @@ function validateHttpUrl(value: string, field: string): URL {
 
 
 const coldPaths = [
-  'discord.token', 'discord.ownerId', 'discord.notificationChannelId', 'ui', 'google', 'notifications', 'mail',
+  'discord.token', 'discord.ownerId', 'ui', 'google', 'notifications', 'mail',
   'memory.enabled', 'memory.baseUrl', 'memory.bankId',
 ] as const;
 function valueAt(config: ButlerConfig, path: string): unknown {

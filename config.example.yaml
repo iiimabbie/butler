@@ -7,8 +7,6 @@ discord:
   # errorWebhookMentionUserId: "YOUR_DISCORD_ACCOUNT_ID"
   # Optional existing forum post (thread) ID for error notifications.
   # errorWebhookThreadId: "YOUR_DISCORD_THREAD_ID"
-  # Optional destination for external notification intake; required when notifications is configured.
-  # notificationChannelId: "YOUR_PRIVATE_DISCORD_CHANNEL_ID"
   # General channel membership and overrides live in .data/config/channels.yaml.
 
 llm:
@@ -61,9 +59,10 @@ ui:
 #   port: 3212
 #   bearerToken: REPLACE_WITH_A_RANDOM_PRIVATE_TOKEN
 
-# Optional: watch Gmail inboxes over IMAP IDLE and queue new mail as notifications
-# in discord.notificationChannelId. Accounts must be connected under google with
-# the https://mail.google.com/ scope. delaySeconds (0-3600) defers the trigger.
+# Optional: watch Gmail inboxes over IMAP IDLE and queue new mail in the main
+# channel marked in .data/config/channels.yaml. Accounts must be connected under
+# google with the https://mail.google.com/ scope. delaySeconds (0-3600) defers
+# the trigger.
 # mail:
 #   accounts:
 #     - email: someone@gmail.com

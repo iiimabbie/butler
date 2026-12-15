@@ -22,7 +22,7 @@ export class SettingsConflictError extends Error {
 class SettingsApplyError extends Error {}
 
 const channelIdPattern = /^\d{17,20}$/;
-const channelFields = new Set(['botReply', 'hindsightWrite', 'replyMode', 'mode', 'sessionReset', 'model', 'effort', 'imageModel', 'memoryBank', 'subagentTools']);
+const channelFields = new Set(['main', 'botReply', 'hindsightWrite', 'replyMode', 'mode', 'sessionReset', 'model', 'effort', 'imageModel', 'memoryBank', 'subagentTools']);
 type SettingsKey = 'crons' | 'reminders' | 'channels';
 type SettingsBytes = Record<SettingsKey, Buffer>;
 
@@ -71,17 +71,19 @@ export function validateSettings(crons: unknown, reminders: unknown, channels: u
     ids.add(job.id);
   }
   const channelMap: Record<string, ChannelOverrides> = {};
+  let mainCount = 0;
   for (const [id, raw] of Object.entries(channels.channels)) {
     const label = `channels.yaml: channels.${id}`;
     if (!channelIdPattern.test(id)) throw new Error(`${label}: invalid Discord channel ID`);
     if (!isRecord(raw)) throw new Error(`${label} must be an object`);
     for (const [key, value] of Object.entries(raw)) {
       if (!channelFields.has(key)) throw new Error(`${label}.${key} is not a supported override`);
-      if (['botReply', 'hindsightWrite', 'subagentTools'].includes(key) && value !== null && typeof value !== 'boolean') throw new Error(`${label}.${key} must be boolean or null`);
+      if (['main', 'botReply', 'hindsightWrite', 'subagentTools'].includes(key) && value !== null && typeof value !== 'boolean') throw new Error(`${label}.${key} must be boolean or null`);
       const choices = key === 'replyMode' ? ['all', 'mention', 'none'] : key === 'mode' ? ['queue', 'steer'] : key === 'sessionReset' ? ['idle', 'daily'] : key === 'effort' ? ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'auto'] : undefined;
       if (choices && value !== null && (typeof value !== 'string' || !choices.includes(value))) throw new Error(`${label}.${key} is invalid`);
       if (['model', 'imageModel', 'memoryBank'].includes(key) && value !== null) requiredString(value, `${label}.${key}`);
     }
+    if (raw.main === true && ++mainCount > 1) throw new Error('channels.yaml: at most one channel may set main: true');
     channelMap[id] = { ...raw };
   }
   return { crons: cronJobs, reminders: reminderJobs, channels: channelMap };
@@ -273,7 +275,7 @@ export class FileBackedSettings {
   }
 
   private channelDocument(channels: Record<string, ChannelOverrides>, original?: string): string {
-    const document = parseDocument(original ?? '# 列出 entry 才追蹤；刪除整筆 entry 即停止追蹤。{} 也是有效 entry。\n# 可設定 botReply、hindsightWrite、replyMode、mode、sessionReset、model、effort、imageModel、memoryBank、subagentTools。\n# sessionReset: idle 閒置 55 分鐘換新 session；daily 每天午夜（排程時區）換。\n# memoryBank 指定此頻道使用的 Hindsight bank；省略或 null 使用全域 memory.bankId。\n# 欄位省略或設為 null 使用全域預設，不繼承父頻道。\n# 一般頻道預設 hindsightWrite: false、mode: steer。\nchannels: {}\n');
+    const document = parseDocument(original ?? '# 列出 entry 才追蹤；刪除整筆 entry 即停止追蹤。{} 也是有效 entry。\n# 可設定 main、botReply、hindsightWrite、replyMode、mode、sessionReset、model、effort、imageModel、memoryBank、subagentTools。\n# main: true 指定主頻道（最多一個），用於信件等系統通知輸出。\n# sessionReset: idle 閒置 55 分鐘換新 session；daily 每天午夜（排程時區）換。\n# memoryBank 指定此頻道使用的 Hindsight bank；省略或 null 使用全域 memory.bankId。\n# 欄位省略或設為 null 使用全域預設，不繼承父頻道。\n# 一般頻道預設 hindsightWrite: false、mode: steer。\nchannels: {}\n');
     const previous = document.get('channels', true);
     if (!previous || typeof previous !== 'object' || !('items' in previous)) document.set('channels', {});
     const old = document.toJS() as { channels: Record<string, unknown> };

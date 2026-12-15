@@ -705,6 +705,10 @@ export class Store implements SchedulerStore {
 
   isTrackedChannel(channelId: string): boolean { return this.tracked(channelId, this.settings.current().channels); }
 
+  mainChannelId(): string | undefined {
+    return Object.entries(this.settings.current().channels).find(([, config]) => config.main === true)?.[0];
+  }
+
   channelPolicy(channelId: string): ChannelPolicy | undefined {
     const config=this.settings.current().channels[channelId];
     if(!config)return undefined;

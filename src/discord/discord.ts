@@ -3,7 +3,7 @@ import { ActivityType, Client, EmbedBuilder, GatewayIntentBits, MessageReference
 import { execFile } from 'node:child_process';
 import type { Store, StoredMessage } from '../store.js';
 import { ask, isNoReply, type AgentConfig } from '../agent/agent.js';
-import { isImmediateNotification, startNotificationListener } from '../notifications.js';
+import { startNotificationListener } from '../notifications.js';
 import { MailWatcher } from '../mail/imap-watcher.js';
 import { createDiscordToolRuntime, type DiscordToolContext, type DiscordToolRuntime, type HandoffInput } from './discord-tools.js';
 import { isRecord } from '../tools/tool-schema.js';
@@ -622,7 +622,7 @@ class DiscordHandler {
   }
 
   enqueueNotifications(): void {
-    const channelId = this.getRuntime().settings.discord?.notificationChannelId;
+    const channelId = this.store.mainChannelId();
     if (this.stopping || !this.botIdentity || !channelId || !this.store.hasPendingNotifications()) return;
     const work = async () => {
       if (this.stopping) return;
@@ -1059,12 +1059,8 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   try {
     if (settings.notifications) {
       try {
-        const intake = await startNotificationListener(settings.notifications, payload => {
-          const immediate = isImmediateNotification(payload);
-          const result = store.acceptNotification(payload, immediate ? 'pending' : 'completed');
-          if (!result.duplicate && immediate) handler.enqueueNotifications();
-          return result;
-        });
+        const intake = await startNotificationListener(settings.notifications, payload =>
+          store.acceptNotification(payload, 'completed'));
         if (closed) { await intake.close(); return; }
         closeNotifications = intake.close;
       } catch (error) { throw new Error('Notification listener could not start', { cause: error }); }
