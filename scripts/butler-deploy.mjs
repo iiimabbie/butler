@@ -54,7 +54,7 @@ if (!await systemctl('stop', 'stop')) {
 await fs.rm(previous, { recursive: true, force: true });
 await fs.rename(dist, previous);
 await fs.rename(build, dist);
-notice('« Deployment complete. The new version is running. »');
+notice('-# « Deployment complete. The new version is running. »');
 if (await systemctl('start', 'start')) {
   await fs.rm(previous, { recursive: true, force: true });
   process.exit(0);
