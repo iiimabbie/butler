@@ -7,7 +7,7 @@ discord:
   # errorWebhookMentionUserId: "YOUR_DISCORD_ACCOUNT_ID"
   # Optional existing forum post (thread) ID for error notifications.
   # errorWebhookThreadId: "YOUR_DISCORD_THREAD_ID"
-  # Optional destination for external notification intake; required when notifications is configured.
+  # Optional destination for mail notifications; required when mail is configured. Uses the channel's policy from .data/config/channels.yaml.
   # notificationChannelId: "YOUR_PRIVATE_DISCORD_CHANNEL_ID"
   # General channel membership and overrides live in .data/config/channels.yaml.
 
