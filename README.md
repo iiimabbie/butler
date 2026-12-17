@@ -23,7 +23,7 @@
 | **長期記憶** | 選用 [Hindsight](services/hindsight/README.md)，各頻道共用一個記憶庫，每輪自動 recall，另有 `memory_recall`、`memory_reflect`、知識頁 |
 | **附件** | 原檔保存，圖片與檔案以原生輸入送給模型，音訊用 Groq Whisper 轉文字 |
 | **Google** | Gmail、日曆、Tasks、Drive，多帳號 OAuth |
-| **記帳** | hledger 多 posting 分錄、對帳、預算與預測 |
+
 | **網路** | Tavily／AnySearch／Firecrawl 搜尋與擷取，Open-Meteo 天氣，Agent Reach 社群平台唯讀查詢 |
 | **主機** | 讀寫檔案、shell、背景程序；`code_execute` 在 QuickJS 沙箱裡串接唯讀工具 |
 | **排程** | cron 與一次性提醒，結果送到任何頻道 |
@@ -46,7 +46,7 @@ flowchart LR
   B <--> H[Hindsight<br/>長期記憶]
   B --> T[工具]
   T --- G[Google]
-  T --- F[hledger]
+
   T --- W[Web・天氣]
   T --- X[主機・子代理]
 ```
@@ -57,7 +57,7 @@ flowchart LR
 
 ## 快速開始
 
-需要 Node.js 24.21.0，以及一個 OpenAI Responses 相容、有 `/models` 的 LLM 端點。Hindsight、hledger 用 Docker 跑，可以不裝。
+需要 Node.js 24.21.0，以及一個 OpenAI Responses 相容、有 `/models` 的 LLM 端點。Hindsight 用 Docker 跑，可以不裝。
 
 ```sh
 npm install
@@ -100,7 +100,7 @@ Slash commands：`/status` `/new` `/model` `/img_model` `/mode` `/replymode` `/c
 |---|---|
 | `.data/butler.sqlite` | 對話、工具紀錄、排程 |
 | `.data/attachments/` | 附件原檔 |
-| `.data/hledger/` | hledger 帳本 |
+
 | `.data/service/butler.log` | 服務 log |
 | `.data/deploy/deploy.log` | 部署 log |
 | `backups/` | 所有備份，依來源分子資料夾（hindsight、hledger、skills-trash、memory-curation、daily-journal…） |
@@ -125,7 +125,7 @@ src/
   attachments/         輸入附件、音訊、影片
   tools/               各類工具
 scripts/               部署、systemd、快取與 prompt 診斷
-services/              hindsight、hledger、alloy 的 Docker 設定
+services/              hindsight、alloy 的 Docker 設定
 ```
 
 ## 文件

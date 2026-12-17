@@ -9,4 +9,3 @@ export function projectPath(path: string): string { return resolve(projectRoot, 
 export const workspacePath = projectPath('workspace');
 export const databasePath = projectPath('.data/butler.sqlite');
 export const attachmentsPath = projectPath('.data/attachments');
-export const journalPath = projectPath('.data/hledger/main.journal');

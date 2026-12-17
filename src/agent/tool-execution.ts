@@ -3,8 +3,6 @@ import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { codeExecuteDefinition, executeCode } from '../subagent/code-mode.js';
 import { isRecord, validateToolArgs } from '../tools/tool-schema.js';
-import { memoryTagsDefinition, listMemoryTagsTool } from '../memory/memory-tools.js';
-import { knowledgePageCreateDefinition, knowledgePageCreateTool } from '../memory/knowledge-tools.js';
 import { DiscordQuietRejection, errorMessage, ToolUsageError, WebFetchExtractionError, WebPoolError } from '../tools/tool-errors.js';
 import type { Store, ToolRecord } from '../store.js';
 import type { GoogleToolRuntime } from '../tools/google-tools.js';
@@ -22,8 +20,6 @@ const objectSchema = (properties: Record<string, unknown>, required: string[]) =
 
 export const tools = [
   codeExecuteDefinition,
-  memoryTagsDefinition,
-  knowledgePageCreateDefinition,
   {
     type: 'function', name: 'history_list', description: 'List stored tool-call records for a session, newest first; Omit session_id or pass an empty string ("") to use the current session; a non-empty string selects that session. Use this to locate earlier operations and their record IDs. offset counts records (default 0); limit defaults to 20, maximum 100. Each result contains a 500-character preview; use the page next_offset for more records and history_get with the record id for the remaining result.',
     parameters: objectSchema({ ...pageProperties(100), session_id: { type: 'string' } }, []),
@@ -128,21 +124,12 @@ export async function executeCall(store: Store, session: string, call: FunctionC
       store.setSubagentModel(window.id, model);
       const resume = subagentExecutor(store, session, subagentId, config, model, runAsk);
       result = config.subagentCoordinator.message(subagentId, session, runtimeArgs.message as string, resume);
-    } else if (call.name === 'memory_tags_list') {
-      if (!config.hindsight) throw new ToolUsageError('Shared memory is unavailable');
-      result = await listMemoryTagsTool(config.hindsight, runtimeArgs);
-    } else if (call.name === 'knowledge_page_create') {
-      if (!config.hindsight) throw new ToolUsageError('Shared memory is unavailable');
-      result = await knowledgePageCreateTool(config.hindsight, runtimeArgs, config.memoryWriteAllowed);
     } else if (call.name === 'memory_recall' || call.name === 'memory_reflect') {
       if (!config.hindsight) throw new ToolUsageError('Shared memory is unavailable');
       const query = runtimeArgs.query as string;
       result = call.name === 'memory_recall'
         ? formatRecall(await config.hindsight.recall(query))
         : await config.hindsight.reflect(query);
-    } else if (call.name.startsWith('hledger_')) {
-      if (!config.hledgerTools) throw new ToolUsageError('hledger tools are unavailable');
-      result = await config.hledgerTools.execute(call.name, runtimeArgs);
     } else if (call.name.startsWith('weather_')) {
       if (!config.weatherTools) throw new ToolUsageError('Weather tools are unavailable in this entry point');
       result = await config.weatherTools.execute(call.name, runtimeArgs);

@@ -135,61 +135,6 @@ export class Hindsight {
     return result;
   }
 
-  async listMemoryTags(q?: string, limit = 50, offset = 0): Promise<{ items: { tag: string; count: number }[]; total: number; limit: number; offset: number }> {
-    const params = new URLSearchParams({ source: 'memories', limit: String(limit), offset: String(offset) });
-    if (q !== undefined) params.set('q', q);
-    const result = asRecord(await this.get(`${this.bankUrl()}/tags?${params}`));
-    if (!result || !Array.isArray(result.items) || result.items.some(item => {
-      const row = asRecord(item);
-      return !row || typeof row.tag !== 'string' || !Number.isSafeInteger(row.count) || (row.count as number) < 0;
-    }) || !Number.isSafeInteger(result.total) || (result.total as number) < 0 || result.limit !== limit || result.offset !== offset) throw new Error('Hindsight memory tags response is invalid');
-    return result as { items: { tag: string; count: number }[]; total: number; limit: number; offset: number };
-  }
-
-  async getKnowledgeTree(): Promise<Record<string, unknown>[]> {
-    const result = await this.get(`${this.bankUrl()}/knowledge-base/tree`);
-    const roots = asRecord(result)?.roots;
-    if (!Array.isArray(roots)) throw new Error('Hindsight knowledge tree response is invalid');
-    const validate = (nodes: unknown[]): Record<string, unknown>[] => nodes.map(node => {
-      const record = asRecord(node);
-      if (!record || typeof record.id !== 'string' || (record.kind !== 'folder' && record.kind !== 'page') || typeof record.name !== 'string' || (record.children !== undefined && !Array.isArray(record.children))) throw new Error('Hindsight knowledge tree response is invalid');
-      if (record.kind === 'page' && (typeof record.mental_model_id !== 'string' || !(record.description === null || typeof record.description === 'string'))) throw new Error('Hindsight knowledge tree page response is invalid');
-      if (record.children !== undefined) record.children = validate(record.children as unknown[]);
-      return record;
-    });
-    return validate(roots);
-  }
-
-  async createKnowledgeFolder(name: string, writeAllowed?: () => boolean): Promise<Record<string, unknown>> {
-    const { response, trace } = await this.request(`${this.bankUrl()}/knowledge-base/folders`, { method: 'POST', body: JSON.stringify({ name, parent_id: null }) }, 'knowledge_folder_create', {}, undefined, writeAllowed);
-    return this.readMutation<Record<string, unknown>>(response, trace, 'Hindsight knowledge folder create', value => typeof value.id === 'string' && value.kind === 'folder' && value.name === name && value.parent_id === null);
-  }
-
-  async createKnowledgePage(data: { name: string; parent_id?: string; source_query: string; tags: string[]; max_tokens?: number; trigger: Record<string, unknown> }, writeAllowed?: () => boolean): Promise<Record<string, unknown>> {
-    let result: unknown;
-    try { result = await this.post(`${this.bankUrl()}/knowledge-base/pages`, data, undefined, writeAllowed); }
-    catch (error) {
-      if (error instanceof MemoryWriteSuppressedError || (error instanceof HindsightHttpError && submissionClassification(error.status) === 'rejection')) throw error;
-      throw new Error(`Hindsight knowledge page create outcome unknown: ${safeError(error)}`);
-    }
-    const page = asRecord(result);
-    if (!page || typeof page.page_id !== 'string' || typeof page.mental_model_id !== 'string' || typeof page.operation_id !== 'string') throw new Error('Hindsight knowledge page create response is invalid; outcome unknown');
-    return page;
-  }
-
-  private async readMutation<T extends Record<string, unknown>>(response: Response, trace: RequestTiming, label: string, valid: (value: Record<string, unknown>) => boolean): Promise<T> {
-    let body: string;
-    try { body = await this.readResponse(response, trace); }
-    catch (error) { throw new Error(`${label} outcome unknown while reading response: ${safeError(error)}`); }
-    if (!response.ok) { this.finishTrace(trace, { failedStage: 'http_status' }); throw new Error(`${label} returned HTTP ${response.status}${response.status >= 500 ? '; outcome unknown' : ''}`); }
-    let result: unknown;
-    try { result = this.parseResponse(body, trace); } catch { throw new Error(`${label} response is invalid JSON (HTTP ${response.status}); outcome unknown`); }
-    this.finishTrace(trace);
-    const record = asRecord(result);
-    if (!record || !valid(record)) throw new Error(`${label} response is invalid or incomplete; outcome unknown`);
-    return record as T;
-  }
-
   async submitConversationBatch(payload: ConversationRetainPayload, writeAllowed?: () => boolean): Promise<Record<string, unknown>> {
     const operationId = payload.operation_id;
     let response: Response;

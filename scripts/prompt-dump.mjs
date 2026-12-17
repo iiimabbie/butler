@@ -15,8 +15,8 @@ const tsc = spawnSync(process.execPath, [path.join(root, 'node_modules/typescrip
 if (tsc.status !== 0) { process.stderr.write(`${tsc.stdout}${tsc.stderr}`); process.exit(1); }
 const load = name => import(pathToFileURL(path.join(build, name)).href);
 
-const [{ promptPrefix }, { readConfig }, { createDiscordToolRuntime }, { googleDefinitions }, { LocalToolRuntime }, { createWebToolRuntime }, { createWeatherToolRuntime }, { createSkillsToolRuntime }, { scheduleToolDefinitions }, { createImageToolRuntime }, { createHledgerToolRuntime }, { loadWorkspaceContext }] = await Promise.all(
-  ['agent/prompt-prefix.js', 'config.js', 'discord/discord-tools.js', 'tools/google-tools.js', 'tools/local-tools.js', 'tools/web-tools.js', 'tools/weather-tools.js', 'tools/skills.js', 'tools/schedule-tools.js', 'tools/image-tools.js', 'tools/hledger-tools.js', 'agent/context.js'].map(load),
+const [{ promptPrefix }, { readConfig }, { createDiscordToolRuntime }, { googleDefinitions }, { LocalToolRuntime }, { createWebToolRuntime }, { createWeatherToolRuntime }, { createSkillsToolRuntime }, { scheduleToolDefinitions }, { createImageToolRuntime }, { loadWorkspaceContext }] = await Promise.all(
+  ['agent/prompt-prefix.js', 'config.js', 'discord/discord-tools.js', 'tools/google-tools.js', 'tools/local-tools.js', 'tools/web-tools.js', 'tools/weather-tools.js', 'tools/skills.js', 'tools/schedule-tools.js', 'tools/image-tools.js', 'agent/context.js'].map(load),
 );
 const settings = readConfig(path.join(root, '.data/config.yaml'));
 const workspace = path.join(root, 'workspace');
@@ -34,7 +34,6 @@ const prefix = await promptPrefix({
   skillsTools: createSkillsToolRuntime(workspace),
   scheduleTools: { definitions: scheduleToolDefinitions },
   imageTools: settings.image ? createImageToolRuntime({ config: settings.image, attachmentDir: '', attachmentFiles: [] }) : undefined,
-  hledgerTools: createHledgerToolRuntime({ enabled: settings.hledger?.enabled ?? false, journalPath: '', schedules: { load: () => [], save: () => {} } }),
 }, await loadWorkspaceContext(workspace));
 await localTools.close?.();
 

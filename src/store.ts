@@ -115,7 +115,6 @@ export class Store implements SchedulerStore {
       CREATE TABLE IF NOT EXISTS session_opening_context(session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, author_id TEXT NOT NULL, created_at TEXT NOT NULL, content TEXT NOT NULL, attachments_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS deploy_notice(id INTEGER PRIMARY KEY CHECK(id=1), channel_id TEXT NOT NULL, text TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS discord_presence(id INTEGER PRIMARY KEY CHECK(id=1), status TEXT NOT NULL, state TEXT, activity_type TEXT NOT NULL DEFAULT 'custom');
-      CREATE TABLE IF NOT EXISTS hledger_schedules(id TEXT PRIMARY KEY, schedule_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS web_usage(provider TEXT NOT NULL, date TEXT NOT NULL, requests INTEGER NOT NULL, PRIMARY KEY(provider,date));
       CREATE TABLE IF NOT EXISTS session_context_usage(session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, model TEXT NOT NULL, base_url TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, local_count INTEGER NOT NULL, context_limit INTEGER NOT NULL, limit_source TEXT NOT NULL, sampled_at TEXT NOT NULL);
     `);
@@ -832,19 +831,6 @@ export class Store implements SchedulerStore {
     return row && { channelId: row.channel_id, text: row.text };
   }
 
-  hledgerSchedules(): unknown[] {
-    return (this.db.prepare('SELECT schedule_json FROM hledger_schedules ORDER BY id').all() as Array<{ schedule_json: string }>).map(row => JSON.parse(row.schedule_json));
-  }
-
-  saveHledgerSchedules(schedules: Array<{ id: string }>): void {
-    this.db.exec('BEGIN');
-    try {
-      this.db.exec('DELETE FROM hledger_schedules');
-      const insert = this.db.prepare('INSERT INTO hledger_schedules(id,schedule_json) VALUES(?,?)');
-      for (const schedule of schedules) insert.run(schedule.id, JSON.stringify(schedule));
-      this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-  }
 
   takeRestartNotice(): { applicationId: string; interactionToken: string; channelId?: string } | undefined {
     const row = this.db.prepare('DELETE FROM restart_notice WHERE id=1 RETURNING application_id,interaction_token,channel_id').get() as { application_id: string; interaction_token: string; channel_id: string | null } | undefined;
