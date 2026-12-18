@@ -1,19 +1,5 @@
-"""Fail-closed v1.0.0 defaults, context guard and reranker safety cap."""
+"""Fail-closed v1.3.2 defaults and reranker safety cap."""
 from pathlib import Path
-
-# Retain the operator's smaller Jev context budget across the upstream refactor.
-encoder = Path('/app/api/hindsight_api/engine/cross_encoder.py')
-s = encoder.read_text()
-old = '    MAX_QUESTION_TOKENS = 26_000\n'
-new = '    MAX_QUESTION_TOKENS = 20_000\n'
-assert s.count(old) == 1, f'cross-encoder context anchor mismatch: {s.count(old)}'
-s = s.replace(old, new, 1)
-old_comment = '    # Single question context limit is 32k. A defensive safety margin (26k vs 32k)\n'
-new_comment = '    # Single question context limit is 32k. A defensive safety margin (20k vs 32k)\n'
-assert s.count(old_comment) == 1, f'cross-encoder comment anchor mismatch: {s.count(old_comment)}'
-s = s.replace(old_comment, new_comment, 1)
-compile(s, str(encoder), 'exec')
-encoder.write_text(s)
 
 api = Path('/app/api/hindsight_api/api/http.py')
 s = api.read_text()

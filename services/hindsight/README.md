@@ -41,10 +41,10 @@ docker compose down
 
 ## Image
 
-`compose.yaml` builds `butler-hindsight:1.0.0-central-defaults` from `Dockerfile.v1.0.0` on the pinned upstream `hindsight:1.0.0` image. The build adds ffmpeg and PyMuPDF and applies three repository-owned patches:
+`compose.yaml` builds `butler-hindsight:1.3.2-central-defaults` from `Dockerfile.v1.3.2` on the pinned upstream `hindsight:1.3.2` image. The build adds ffmpeg and PyMuPDF and applies three repository-owned patches:
 
 - `patch-butler-parser-v1.py` installs `butler-file-parser.py` as the file parser.
-- `patch-request-defaults-v1.py` lowers the reranker question context limit to 20,000 tokens, clamps the resolved rerank candidate cap to 50 even if a per-level override is higher, and exposes the HTTP request default variables below.
+- `patch-request-defaults-v1.py` clamps the resolved rerank candidate cap to 50 even if a per-level override is higher, and exposes the HTTP request default variables below.
 - `patch-task-recovery-v1.py` installs `task-recovery.py`, the typed transient long-retry extension.
 
 Each patch asserts exact upstream anchors and fails the build on version drift. Recheck them before upgrading the pinned image, and validate each patch in the image after build; a successful Docker build alone is not proof of behavioral compatibility.
@@ -60,7 +60,7 @@ Butler does not send `budget` or `max_tokens` on automatic recall, memory tools 
 
 Change these in compose and recreate the service. These are default values; explicit HTTP API callers can override them. Butler never does.
 
-The configured bank uses fixed retrieval budgets low=30, mid=60, high=100, with `recall_max_tokens=1200` also aligned for non-HTTP/internal callers. These are search budgets, **not merged-candidate counts**. Reranking caps are low=30, mid=50, high=50. The 20,000-token context guard is still required because the count limit alone cannot prevent long-text overflow.
+The configured bank uses fixed retrieval budgets low=30, mid=60, high=100, with `recall_max_tokens=1200` also aligned for non-HTTP/internal callers. These are search budgets, **not merged-candidate counts**. Reranking caps are low=30, mid=50, high=50.
 
 ## Task recovery
 

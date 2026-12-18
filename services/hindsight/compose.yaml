@@ -1,9 +1,9 @@
 services:
   hindsight:
-    image: butler-hindsight:1.0.0-central-defaults
+    image: butler-hindsight:1.3.2-central-defaults
     build:
       context: .
-      dockerfile: Dockerfile.v1.0.0
+      dockerfile: Dockerfile.v1.3.2
     container_name: butler-hindsight-evaluation
     restart: unless-stopped
     env_file:
@@ -15,6 +15,10 @@ services:
       HINDSIGHT_API_WORKER_ID: butler-hindsight
       # Multilingual keyword search; indexes managed by the AP on the external DB.
       HINDSIGHT_API_TEXT_SEARCH_EXTENSION: pgroonga
+      # Butler does not use Knowledge Banks; keep them explicitly disabled.
+      HINDSIGHT_API_ENABLE_KB: "false"
+      # Default IANA timezone for retain timestamps without an explicit UTC offset.
+      HINDSIGHT_API_DEFAULT_TIMEZONE: "Asia/Taipei"
       # Shared reasoning default; stages inherit unless explicitly overridden.
       HINDSIGHT_API_LLM_REASONING_EFFORT: "high"
       # Single output-language setting for all Hindsight-generated artifacts.

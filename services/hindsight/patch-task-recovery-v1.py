@@ -1,4 +1,4 @@
-"""Fail-closed v1.0.0 task retry extension; preserve native defer/cancel handling."""
+"""Fail-closed v1.3.2 task retry extension; preserve native defer/cancel handling."""
 from pathlib import Path
 root = Path('/app/api/hindsight_api')
 
@@ -9,6 +9,11 @@ old = '''                    if retry_count < config.worker_max_retries:
                             retry_at=datetime.now(UTC) + timedelta(seconds=config.worker_task_retry_backoff_seconds),
                             message=error_message,
                         )
+                    # The last attempt: the poller fails the operation on this raise, so
+                    # a refresh reports its failure now. Earlier attempts report nothing,
+                    # since the refresh may still succeed.
+                    if task_type == "refresh_mental_model" and operation_id:
+                        await self._fire_mental_model_refresh_failed_webhook(task_dict, e, error_message, schema)
                     raise
 '''
 new = '''                    if retry_count < config.worker_max_retries:
@@ -21,6 +26,11 @@ new = '''                    if retry_count < config.worker_max_retries:
                     if task_type in {"batch_retain", "refresh_mental_model"} and is_transient_task_error(e):
                         delay = recovery_delay_seconds(retry_count, config.worker_max_retries)
                         raise RetryTaskAt(retry_at=datetime.now(UTC) + timedelta(seconds=delay), message=error_message)
+                    # The last attempt: the poller fails the operation on this raise, so
+                    # a refresh reports its failure now. Earlier attempts report nothing,
+                    # since the refresh may still succeed.
+                    if task_type == "refresh_mental_model" and operation_id:
+                        await self._fire_mental_model_refresh_failed_webhook(task_dict, e, error_message, schema)
                     raise
 '''
 assert s.count(old) == 1, f'worker retry anchor mismatch: {s.count(old)}'
