@@ -102,7 +102,8 @@ export async function requestTurn(store: Store, session: string, config: AgentCo
   if (!response.ok) {
     const serviceError = isRecord(raw) ? raw.error : undefined;
     const details = typeof serviceError === 'string' ? serviceError : isRecord(serviceError) ? ['type', 'code', 'message'].filter(key => typeof serviceError[key] === 'string').map(key => `${key}=${serviceError[key]}`).join(' ') : '';
-    if (request.hasReadyAttachments) throw new AttachmentInputError('request_rejected', response.status, { cause: new Error(`LLM HTTP ${response.status}${details ? `: ${details}` : ''}`) });
+    const errorCode = isRecord(serviceError) && typeof serviceError.code === 'string' ? serviceError.code : undefined;
+    if (request.hasReadyAttachments && errorCode !== 'model_not_found') throw new AttachmentInputError('request_rejected', response.status, { cause: new Error(`LLM HTTP ${response.status}${details ? `: ${details}` : ''}`) });
     throw new Error(`LLM HTTP ${response.status}${details ? `: ${details}` : ''}`);
   }
   const body = parseResponse(raw);
