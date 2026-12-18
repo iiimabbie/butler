@@ -109,8 +109,10 @@ export async function prepareAsk(store: Store, session: string, config: AgentCon
     }
     const deliveryNotice = formatDeliveryNotice(inputMessage);
     if (deliveryNotice) items.push({ role: 'user', content: deliveryNotice });
-    items.push(...savedAskContexts.get(message.id) ?? []);
-    return { messageId: message.id, items, protected: storedInput.id === message.id || consumedSteerMessageIds.has(message.id) };
+    const askContextItems = savedAskContexts.get(message.id) ?? [];
+    const baseItemCount = items.length;
+    items.push(...askContextItems);
+    return { messageId: message.id, items, ...(askContextItems.length ? { baseItemCount } : {}), protected: storedInput.id === message.id || consumedSteerMessageIds.has(message.id) };
   }));
   const transcript = new AskTranscript(config, [...prefixInput, ...openingInput, ...compactInput], [...initialGroups, ...(askContextInput.length ? [{ items: askContextInput, protected: true }] : [])], [...sessionMessages]);
   const evidenceStart = transcript.input.length;
