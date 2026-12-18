@@ -1,9 +1,9 @@
-"""Fail-closed v1.0.0 installer for the Butler parser and operation linkage."""
+"""Fail-closed v1.3.2 installer for the Butler parser and operation linkage."""
 from pathlib import Path
 
 root = Path('/app/api/hindsight_api')
 
-# Export/register a distinct parser in the v1.0.0 engine registry.
+# Export/register a distinct parser in the v1.3.2 engine registry.
 path = root / 'engine' / 'parsers' / '__init__.py'
 s = path.read_text()
 anchor = 'from .markitdown import MarkitdownParser\n'
