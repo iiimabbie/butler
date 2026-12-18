@@ -43,7 +43,9 @@ export async function fitContext(store: Store, session: string, config: AgentCon
           if (config.systemPrompt === undefined) store.saveWorkspaceSnapshot(session, workspace);
           transcript.stableInput = [...(await promptPrefix(config, workspace)).input, ...prepared.openingInput, { role: 'user', content: `Prior conversation summary (historical background):\n${checkpoint.summary}` }];
           const checkpointIndex = storedHistory.findIndex(message => message.id === checkpoint.throughMessageId);
-          const retained = transcript.liveGroups.filter(group => group.messageId === undefined || storedHistory.findIndex(message => message.id === group.messageId) > checkpointIndex);
+          const retained = transcript.liveGroups
+            .filter(group => group.messageId === undefined || storedHistory.findIndex(message => message.id === group.messageId) > checkpointIndex)
+            .map(group => group.baseItemCount === undefined ? group : { messageId: group.messageId, items: group.items.slice(0, group.baseItemCount), protected: group.protected });
           transcript.liveGroups.splice(0, transcript.liveGroups.length, ...retained);
           transcript.rebuild();
           predicted = await predictInputTokens();

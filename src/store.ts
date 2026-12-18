@@ -436,6 +436,11 @@ export class Store implements SchedulerStore {
     return contexts;
   }
 
+  clearAskContexts(messageIds: string[]): void {
+    const remove = this.db.prepare('DELETE FROM ask_context WHERE message_id=?');
+    for (const id of messageIds) remove.run(id);
+  }
+
   saveContextUsage(sessionId: string, usage: { model: string; baseUrl: string; inputTokens: number; outputTokens: number; localCount: number; contextLimit: number; limitSource: string; sampledAt: string }): void {
     this.db.prepare(`INSERT INTO session_context_usage(session_id,model,base_url,input_tokens,output_tokens,local_count,context_limit,limit_source,sampled_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET model=excluded.model,base_url=excluded.base_url,input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens,local_count=excluded.local_count,context_limit=excluded.context_limit,limit_source=excluded.limit_source,sampled_at=excluded.sampled_at`).run(sessionId, usage.model, usage.baseUrl, usage.inputTokens, usage.outputTokens, usage.localCount, usage.contextLimit, usage.limitSource, usage.sampledAt);
   }

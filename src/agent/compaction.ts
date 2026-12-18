@@ -15,8 +15,8 @@ export interface CompactOptions {
   onStart?: () => void;
 }
 
-/** Request items that are summarized or kept together; protected groups are never summarized. messageId is set for a group built from a stored message. */
-export type LiveGroup = { items: unknown[]; protected: boolean; messageId?: string };
+/** Request items that are summarized or kept together; protected groups are never summarized. messageId is set for a group built from a stored message; baseItemCount marks where appended ask_context items begin. */
+export type LiveGroup = { items: unknown[]; protected: boolean; messageId?: string; baseItemCount?: number };
 
 export interface LiveCompactOptions extends CompactOptions { groups: LiveGroup[]; keepRecent?: number; existingSummary?: string; }
 
@@ -47,6 +47,7 @@ export async function compactSession(store: Store, sessionId: string, options: C
   const summary = await requestSummary(options, history, checkpoint?.summary);
   if (!summary) throw new Error('Compaction response was empty; existing context was preserved');
   store.saveCompactCheckpoint(sessionId, summary, compressible[compressible.length - 1]!.id);
+  store.clearAskContexts(eligibleMessages.map(message => message.id));
   return { compressedMessages: compressible.length, retainedMessages: uncompressed.length - compressible.length, throughMessageId: compressible[compressible.length - 1]!.id };
 }
 
