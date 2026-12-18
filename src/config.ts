@@ -18,7 +18,6 @@ export type ButlerConfig = {
   discord?: { token?: string; ownerId?: string; errorWebhookUrl?: string; errorWebhookMentionUserId?: string; errorWebhookThreadId?: string; errorWebhookModel?: string };
   llm?: { baseUrl?: string; apiKey?: string; model?: string; maxContextTokens?: number; modelContextTokens?: Record<string, number>; requestTimeoutMs?: number };
   web?: WebConfig;
-  hledger?: { enabled: boolean };
   ui?: { port: number; publicOrigin: string; cookiePath: string };
   google?: GoogleClientConfig;
   memory?: { baseUrl: string; bankId: string; timeoutMs?: number };
@@ -50,7 +49,7 @@ export function readConfig(path = CONFIG_PATH): ButlerConfig {
 function validateConfig(raw: unknown): ButlerConfig {
   if (!isRecord(raw)) throw new Error('Butler config must be an object');
   const config: ButlerConfig = {};
-  for (const name of ['discord', 'llm', 'web', 'hledger', 'ui', 'google', 'memory', 'image', 'transcription', 'schedule', 'subagent', 'notifications', 'mail'] as const) {
+  for (const name of ['discord', 'llm', 'web', 'ui', 'google', 'memory', 'image', 'transcription', 'schedule', 'subagent', 'notifications', 'mail'] as const) {
     if (raw[name] === undefined) continue;
     const section = name === 'subagent' && raw[name] === null ? {} : raw[name];
     if (!isRecord(section)) throw new Error(`Butler config ${name} must be an object`);
@@ -78,10 +77,6 @@ function validateConfig(raw: unknown): ButlerConfig {
       const requestTimeoutMs = section.requestTimeoutMs;
       if (requestTimeoutMs !== undefined && (!Number.isSafeInteger(requestTimeoutMs) || (requestTimeoutMs as number) <= 0)) throw new Error('Butler config llm.requestTimeoutMs must be a positive integer');
       config.llm = { baseUrl, apiKey: string('apiKey'), model: string('model'), maxContextTokens: (maxContextTokens as number | undefined) ?? 150000, modelContextTokens: (modelContextTokens as Record<string, number> | undefined) ?? {}, requestTimeoutMs: (requestTimeoutMs as number | undefined) ?? 600_000 };
-    } else if (name === 'hledger') {
-      const enabled = section.enabled;
-      if (typeof enabled !== 'boolean') throw new Error('Butler config hledger.enabled must be boolean');
-      config.hledger = { enabled };
     } else if (name === 'web') {
       config.web = {};
       if (section.pool !== undefined) {

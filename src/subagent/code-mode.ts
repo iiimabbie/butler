@@ -4,14 +4,13 @@ import { canonicalToolName } from '../agent/tool-name.js';
 
 // Explicit list: a newly added tool is not available to scripts (or run concurrently) until it is known to be read-only.
 export const readOnlyTools: ReadonlySet<string> = new Set([
-  'memory_recall', 'memory_reflect', 'memory_tags_list',
+  'memory_recall', 'memory_reflect',
   'history_list', 'history_get', 'history_search', 'journal_transcript_by_date',
   'discord_read',
   'google_accounts_list', 'google_gmail_search', 'google_gmail_read', 'google_calendar_list_events',
   'google_tasks_read', 'google_drive_search', 'google_drive_read',
   'agent_reach', 'local_read', 'local_search', 'web_search', 'web_fetch', 'web_extract', 'web_usage',
   'weather_forecast', 'skills_read', 'schedule_list',
-  'hledger_accounts', 'hledger_schedules_list', 'hledger_forecast', 'hledger_budget',
 ]);
 
 // memory_reflect's own deadline exceeds the longest script, so scripts cannot call it.

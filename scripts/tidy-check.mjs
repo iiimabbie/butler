@@ -13,7 +13,7 @@ const apply = process.argv.includes('--apply');
 const DAY = 24 * 60 * 60 * 1000, RETENTION_DAYS = 30, CURATION_WORK_DAYS = 45;
 // Ignored paths that belong in the tree; anything else git ignores is a leftover.
 const IGNORED_OK = new Set(['.codegraph/', '.data/', 'backups/', 'dist/', 'node_modules/', 'services/hindsight/.env', 'workspace/']);
-const DATA_OK = new Set(['alloy', 'attachments', 'butler.sqlite', 'butler.sqlite-shm', 'butler.sqlite-wal', 'channel-names.json', 'config', 'config.yaml', 'deploy', 'google', 'hledger', 'private', 'service', 'steam-freebies', 'subagent']);
+const DATA_OK = new Set(['alloy', 'attachments', 'butler.sqlite', 'butler.sqlite-shm', 'butler.sqlite-wal', 'channel-names.json', 'config', 'config.yaml', 'deploy', 'google', 'private', 'service', 'steam-freebies', 'subagent']);
 // Names that look like a backup or trash; they belong under backups/ only.
 const BACKUP_NAME = /(^|[-_.])(backups?|bak|trash|snapshots?|orig|old)([-_.]|$)|~$/i;
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'backups', 'dist', '.codegraph', 'hindsight-docs']);

@@ -1,14 +1,13 @@
 import { DEFAULT_SCHEDULE_TIMEZONE } from './timezone.js';
 import { configuredFixedChannels, readConfig, watchConfig, type ButlerConfig } from './config.js';
 import type { RuntimeBundle } from './discord/discord.js';
-import { attachmentsPath, databasePath, journalPath } from './paths.js';
+import { attachmentsPath, databasePath } from './paths.js';
 import { Store } from './store.js';
 import { runRetention } from './retention.js';
 import { readDiscordConfig, registerDiscordCommands, startDiscord } from './discord/discord.js';
 import { Hindsight } from './memory/hindsight.js';
 import { MemoryCoordinator } from './memory/memory-coordinator.js';
 import { createWebToolRuntime } from './tools/web-tools.js';
-import { createHledgerToolRuntime } from './tools/hledger-tools.js';
 import { configureLogging, flushLogs, logError, logInfo, logWarn } from './log.js';
 
 try {
@@ -21,7 +20,7 @@ try {
     if (process.argv.length > 2) throw new Error('Butler service accepts no product commands');
     const store = new Store(databasePath, { fixedChannels: configuredFixedChannels(config), timezone: config.schedule?.timezone ?? DEFAULT_SCHEDULE_TIMEZONE });
     let current: RuntimeBundle;
-    const buildBundle = (candidate: ButlerConfig): RuntimeBundle => ({ settings: candidate, discord: readDiscordConfig(candidate), webTools: createWebToolRuntime({ ...candidate.web, reserveRequest: (provider, limit) => store.reserveWebRequest(provider, limit) }), hledgerTools: createHledgerToolRuntime({ enabled: candidate.hledger?.enabled ?? false, journalPath, schedules: { load: () => store.hledgerSchedules(), save: schedules => store.saveHledgerSchedules(schedules) } }), hindsightFor: candidate.memory ? (channelId: string | undefined) => { const bankId = channelId ? store.channelMemoryBank(channelId) : undefined; return new Hindsight(bankId ? { ...candidate.memory!, bankId } : candidate.memory!); } : undefined });
+    const buildBundle = (candidate: ButlerConfig): RuntimeBundle => ({ settings: candidate, discord: readDiscordConfig(candidate), webTools: createWebToolRuntime({ ...candidate.web, reserveRequest: (provider, limit) => store.reserveWebRequest(provider, limit) }), hindsightFor: candidate.memory ? (channelId: string | undefined) => { const bankId = channelId ? store.channelMemoryBank(channelId) : undefined; return new Hindsight(bankId ? { ...candidate.memory!, bankId } : candidate.memory!); } : undefined });
     current = buildBundle(config);
     const closeSettingsWatch = store.watchFileSettings((error, file) => logWarn('File-backed settings reload rejected; retaining last valid snapshot', error, { file }));
     const getRuntime = () => current;

@@ -11,7 +11,6 @@ import type { WeatherToolRuntime } from '../tools/weather-tools.js';
 import type { SkillsToolRuntime } from '../tools/skills.js';
 import type { ScheduleToolRuntime } from '../tools/schedule-tools.js';
 import type { ImageToolRuntime } from '../tools/image-tools.js';
-import type { HledgerRuntime } from '../tools/hledger-tools.js';
 import type { ProgressEvent } from './progress.js';
 import type { ReasoningEffort, StoredMessage, SessionOpeningContext } from '../store.js';
 import type { Hindsight } from '../memory/hindsight.js';
@@ -50,7 +49,6 @@ export interface AgentConfig {
   skillsTools?: SkillsToolRuntime;
   scheduleTools?: ScheduleToolRuntime;
   imageTools?: ImageToolRuntime;
-  hledgerTools?: HledgerRuntime;
   reasoningEffort?: ReasoningEffort;
   systemPrompt?: string;
   signal?: AbortSignal;

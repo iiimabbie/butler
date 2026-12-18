@@ -25,7 +25,7 @@ const ANSI = {
   cyan: '\u001b[36m', green: '\u001b[32m', lightGray: '\u001b[37m', red: '\u001b[31m', yellow: '\u001b[33m',
 } as const;
 // Tools backed by Hindsight render in their own section.
-const MEMORY_TOOLS: ReadonlySet<string> = new Set(['hindsight_bank_setup', 'hindsight_recall', 'memory_recall', 'memory_reflect', 'memory_tags_list', 'knowledge_page_create']);
+const MEMORY_TOOLS: ReadonlySet<string> = new Set(['hindsight_bank_setup', 'hindsight_recall', 'memory_recall', 'memory_reflect']);
 const TITLE = '⸜♡⸝ 𝑅𝑒𝑛𝑒𝑒．𝑉𝑜𝑡𝑟𝑒 𝑚𝑎𝑗𝑜𝑟𝑑𝑜𝑚𝑒 𝑒𝑥𝑐𝑙𝑢𝑠𝑖𝑓';
 
 /** Single-message progress UI. Transport failures are logged and never affect the ask or tool execution. */

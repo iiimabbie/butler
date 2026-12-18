@@ -36,7 +36,7 @@ const DISCORD_ATTACHMENT_LIMIT = 10;
 const DELIVERY_ERROR = 'Butler 暫時無法處理這項請求，請稍後再試。';
 const ALLOWED_MENTIONS = { parse: ['users', 'roles'] as ['users', 'roles'], repliedUser: true };
 type DiscordConfig = { token: string; ownerId: string; defaultModel: string; baseUrl: string; apiKey?: string; attachmentDir: string; maxContextTokens: number; modelContextTokens: Record<string, number>; requestTimeoutMs: number };
-export type RuntimeBundle = { settings: ButlerConfig; discord: DiscordConfig; webTools: WebToolRuntime; hledgerTools: import('../tools/hledger-tools.js').HledgerRuntime; hindsightFor?: (channelId: string | undefined) => import('../memory/hindsight.js').Hindsight };
+export type RuntimeBundle = { settings: ButlerConfig; discord: DiscordConfig; webTools: WebToolRuntime; hindsightFor?: (channelId: string | undefined) => import('../memory/hindsight.js').Hindsight };
 type ReplyContext = { messageId: string; channelId: string; authorId?: string; content?: string; hasAttachments?: boolean };
 type TextMessage = { authorId: string; authorName?: string; forwardedMessage?: import('../store.js').ForwardedMessage; channelId: string; messageId?: string; eventTime?: string; content: string; hasAttachments?: boolean; attachments?: DiscordAttachmentInput[]; isBot?: boolean; isSelf?: boolean; mentionsBot?: boolean; isWebhook?: boolean; webhookId?: string; reference?: ReplyContext; resolveReference?: () => Promise<ReplyContext>; reply(text: string, options?: { allowedMentions: typeof ALLOWED_MENTIONS; files?: Array<{ attachment: string; name: string }> }): Promise<unknown>; sendTyping?: () => Promise<unknown> };
 type CommandContext = {channelId: string; applicationId?: string; interactionToken?: string; command: CommandName; model?: string; effort?: 'default' | import('../store.js').ReasoningEffort; replyMode?: 'all' | 'mention' | 'none' | 'inherit'; mode?: 'queue' | 'steer'; enabled?: boolean; reply(text: string, options?: { embed?: import('discord.js').APIEmbed }): Promise<unknown> };
@@ -473,7 +473,7 @@ class DiscordHandler {
         hindsight: runtime.hindsightFor?.(channelId),
         memoryWriteAllowed: () => this.store.memoryWriteAllowed(channelId),
         discordTools,
-        googleTools: this.googleTools, localTools: this.localTools, webTools: runtime.webTools, hledgerTools: runtime.hledgerTools, weatherTools: this.weatherTools,
+        googleTools: this.googleTools, localTools: this.localTools, webTools: runtime.webTools, weatherTools: this.weatherTools,
         skillsTools: createSkillsToolRuntime(workspacePath),
         scheduleTools: createScheduleToolRuntime({ store: this.store, creatorId: job.requesterId ?? config.ownerId, defaultTimezone: runtime.settings.schedule?.timezone ?? DEFAULT_SCHEDULE_TIMEZONE, isOutputChannelAllowed: async id => Boolean(await this.outputChannel(id)) }),
         imageTools: runtime.settings.image ? createImageToolRuntime({ config: { ...runtime.settings.image, model: this.store.effectiveChannelImageModel(channelId) ?? runtime.settings.image.model }, attachmentDir: config.attachmentDir, attachmentFiles }) : undefined,
