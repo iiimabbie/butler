@@ -93,8 +93,10 @@ export async function ask(store: Store, session: string, config: AgentConfig): P
     for (let turn = 0; ; turn++) {
       config.signal?.throwIfAborted();
       config.onTurn?.(turn + 1);
-      const steered = await config.consumeSteer?.();
-      if (steered) { resumeToolUse(); await acceptSteer(steered, turn, 'consumed'); }
+      for (let steered = await config.consumeSteer?.(); steered; steered = await config.consumeSteer?.()) {
+        resumeToolUse();
+        await acceptSteer(steered, turn, 'consumed');
+      }
       const toolChoice: 'none' | { type: 'function'; name: string } | undefined = forceImageSave ? { type: 'function', name: 'image_save' } : recovery.finalTextOnly ? 'none' : undefined;
       if (forceImageSave) imageSaveRequiredAttempted = true;
       forceImageSave = false;
