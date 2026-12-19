@@ -87,11 +87,10 @@ export async function ask(store: Store, session: string, config: AgentConfig): P
     };
     const acceptSteer = async (steer: StoredMessage, turn: number, status: 'consumed' | 'consumed_late'): Promise<void> => {
       logTrace('steer_consume', { askId: config.askId, traceId: config.traceId, sessionId: session, turn, inputMessageId: steer.source.discordMessageId ?? steer.id, status });
-      const historyBeforeSteer = [...transcript.contextMessages];
       let memoryItem: { role: 'user'; content: string } | undefined;
       if (!hasRecalled && config.hindsight && !RECALL_SKIPPED_SOURCE_KINDS.includes(steer.source.sourceKind ?? '')) {
         hasRecalled = true;
-        const memory = await config.hindsight.prepare(store, session, steer, historyBeforeSteer, config.onProgress, config.memoryWriteAllowed, replayedMemoryIds);
+        const memory = await config.hindsight.prepare(store, session, steer, transcript.contextMessages, config.onProgress, config.memoryWriteAllowed, replayedMemoryIds);
         if (memory) memoryItem = { role: 'user', content: memory };
       }
       await transcript.appendSteer(steer, memoryItem ? [memoryItem] : []);

@@ -201,16 +201,12 @@ class DiscordHandler {
         return stored;
       });
       if (canSteer) {
-        this.enqueueSteer(message.channelId, { traceId, inputMessageId: message.messageId ?? stored.id, sessionId: stored.sessionId, prepared, speaker: message.authorName, message: content || '[附件]' });
+        this.enqueueSteer(message.channelId, { traceId, sessionId: stored.sessionId, prepared, speaker: message.authorName, message: content || '[附件]' });
         releaseIngress();
         return;
       }
       const queued = this.enqueueChannelAsk({
         channelId: message.channelId,
-        askId: stored.id,
-        traceId,
-        inputMessageId: message.messageId ?? stored.id,
-        sessionId: stored.sessionId,
         requesterId: message.authorId,
         messageId: message.messageId,
         prepared,
@@ -251,18 +247,13 @@ class DiscordHandler {
         channelId,
         eventTime: input.eventTime,
       });
-      const traceId = stored.id;
       if (this.store.channelMode(channelId) === 'steer' && this.canSteerChannel(channelId)) {
-        this.enqueueSteer(channelId, { traceId, inputMessageId: stored.id, sessionId: stored.sessionId, prepared: Promise.resolve(stored), speaker: input.authorName, message: input.emoji });
+        this.enqueueSteer(channelId, { traceId: stored.id, sessionId: stored.sessionId, prepared: Promise.resolve(stored), speaker: input.authorName, message: input.emoji });
         releaseIngress();
         return;
       }
       const queued = this.enqueueChannelAsk({
         channelId,
-        askId: stored.id,
-        traceId,
-        inputMessageId: stored.id,
-        sessionId: stored.sessionId,
         requesterId: input.authorId,
         prepared: Promise.resolve(stored),
         errorLabel: 'Discord reaction ask failed',
@@ -290,22 +281,17 @@ class DiscordHandler {
     return Boolean(steerTarget?.acceptsSteer) && this.queues.get(channelId)?.pending === 1;
   }
 
-  private enqueueSteer(channelId: string, options: { traceId: string; inputMessageId: string; sessionId: string; prepared: Promise<StoredMessage>; speaker?: string; message: string }): void {
-    const steerTarget = this.activeAsks.get(channelId);
-    if (!steerTarget) return;
+  private enqueueSteer(channelId: string, options: { traceId: string; sessionId: string; prepared: Promise<StoredMessage>; speaker?: string; message: string }): void {
+    const steerTarget = this.activeAsks.get(channelId)!;
     const pending = this.pendingSteer.get(channelId) ?? [];
     pending.push(options.prepared);
     this.pendingSteer.set(channelId, pending);
     steerTarget.progress.event({ type: 'steer', speaker: options.speaker, message: options.message });
-    logTrace('steer_enqueue', { traceId: options.traceId, parentAskId: steerTarget.askId, inputMessageId: options.inputMessageId, sessionId: options.sessionId, queueLength: pending.length, queueIndex: pending.length - 1 });
+    logTrace('steer_enqueue', { traceId: options.traceId, parentAskId: steerTarget.askId, inputMessageId: options.traceId, sessionId: options.sessionId, queueLength: pending.length, queueIndex: pending.length - 1 });
   }
 
   private enqueueChannelAsk(options: {
     channelId: string;
-    askId: string;
-    traceId: string;
-    inputMessageId: string;
-    sessionId: string;
     requesterId: string;
     messageId?: string;
     prepared: Promise<StoredMessage>;
@@ -317,18 +303,21 @@ class DiscordHandler {
     beforeWait?: () => Promise<boolean>;
     beforeAsk?: (discordTools: DiscordToolRuntime) => Promise<void>;
   }): Promise<void> {
-    const { channelId, askId, traceId, inputMessageId, sessionId } = options;
+    const { channelId } = options;
     const stopTyping = this.startTyping(channelId, options.sendTyping);
     const queued = this.enqueue(channelId, async () => {
       const config = this.getRuntime().discord;
       if (options.beforeWait && !(await options.beforeWait())) return;
       const stored = await options.prepared;
+      const askId = stored.id;
+      const traceId = options.messageId ?? stored.id;
+      const sessionId = stored.sessionId;
       let progress: ProgressRenderer | undefined;
       let askSucceeded = false;
       try {
         const model = this.store.channelState(channelId, config.defaultModel).model;
         const openingContext = await this.sessionOpeningContext(sessionId, channelId);
-        logTrace('discord_ask_start', { askId, traceId, inputMessageId, sessionId, channelId });
+        logTrace('discord_ask_start', { askId, traceId, inputMessageId: traceId, sessionId, channelId });
         progress = this.createProgressRenderer(channelId);
         if (options.initialStatus) progress.event({ type: 'status', message: options.initialStatus });
         const active = { askId, progress, acceptsSteer: true };
@@ -1183,12 +1172,10 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
         ? `<${reaction.emoji.animated ? 'a' : ''}:${reaction.emoji.name ?? 'emoji'}:${reaction.emoji.id}>`
         : (reaction.emoji.name ?? '');
       if (!emoji) return;
-      if (user.partial) {
-        try { await user.fetch(); } catch { /* fall back to cached user fields */ }
-      }
       const member = reaction.message.guild
         ? reaction.message.guild.members.cache.get(user.id) ?? await reaction.message.guild.members.fetch(user.id).catch(() => undefined)
         : undefined;
+      if (!member && user.partial) await user.fetch().catch(() => undefined);
       const authorName = member?.displayName ?? user.globalName ?? user.username ?? undefined;
       const normalized = reaction.message.content?.replace(/\s+/g, ' ').trim() ?? '';
       const excerpt = normalized
