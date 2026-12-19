@@ -48,7 +48,7 @@ const REACTION_DEBOUNCE_MS = 5_000;
 const MEDIA_MODEL_SEGMENTS = new Set(['img', 'image', 'images', 'video', 'videos']);
 type ReactionInput = { channelId: string; authorId: string; authorName?: string; targetMessageId: string; excerpt: string; emoji: string; eventTime: string };
 type PendingReactionBatch = { timer: ReturnType<typeof setTimeout>; authorId: string; authorName?: string; eventTime: string; targets: Map<string, { excerpt: string; emojis: string[] }> };
-type OutputChannel = { send(content: string, options?: { files?: Array<{ attachment: string; name: string }> }): Promise<unknown> };
+type OutputChannel = { send(content: string, options?: { files?: Array<{ attachment: string; name: string }> }): Promise<unknown>; sendTyping?: () => Promise<unknown> };
 type AskJob = {
   storedInput: StoredMessage;
   model: string;
@@ -296,6 +296,11 @@ class DiscordHandler {
         requesterId: batch.authorId,
         prepared: Promise.resolve(stored),
         errorLabel: 'Discord reaction ask failed',
+        initialStatus: '處理表情回應',
+        sendTyping: async () => {
+          const target = await this.outputChannel(channelId);
+          await target?.sendTyping?.();
+        },
         reply: async (body, options) => {
           const target = await this.outputChannel(channelId);
           if (!target) throw new Error('Reaction output channel unavailable');
@@ -336,6 +341,7 @@ class DiscordHandler {
     reply: TextMessage['reply'];
     sendTyping?: () => Promise<unknown>;
     errorLabel: string;
+    initialStatus?: string;
     beforeWait?: () => Promise<boolean>;
     beforeAsk?: (discordTools: DiscordToolRuntime) => Promise<void>;
   }): Promise<void> {
@@ -352,6 +358,7 @@ class DiscordHandler {
         const openingContext = await this.sessionOpeningContext(sessionId, channelId);
         logTrace('discord_ask_start', { askId, traceId, inputMessageId, sessionId, channelId });
         progress = new ProgressRenderer({ send: async content => { const target = await this.outputChannel(channelId); if (!target) throw new Error('Progress message channel is unavailable'); const sent = await target.send(content); this.refreshTyping(channelId); return { edit: async updated => { if (!sent || typeof sent !== 'object' || !('edit' in sent)) throw new Error('Progress message did not return an editable message'); await (sent as { edit(options: { content: string; flags: number }): Promise<unknown> }).edit({ content: updated, flags: MessageFlags.SuppressEmbeds }); }, delete: async () => { if (!sent || typeof sent !== 'object' || !('delete' in sent)) throw new Error('Progress message did not return a deletable message'); await (sent as { delete(): Promise<unknown> }).delete(); } }; } });
+        if (options.initialStatus) progress.event({ type: 'status', message: options.initialStatus });
         const active = { askId, progress, acceptsSteer: true };
         this.activeAsks.set(channelId, active);
         const runtime = this.getRuntime();
@@ -1105,6 +1112,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
           ...(options?.files ? { files: options.files } : {}),
           allowedMentions: ALLOWED_MENTIONS,
         }),
+        sendTyping: 'sendTyping' in target && typeof target.sendTyping === 'function' ? () => target.sendTyping() : undefined,
       };
     },
   });
