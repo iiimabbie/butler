@@ -13,7 +13,7 @@ import type { ScheduleToolRuntime } from '../tools/schedule-tools.js';
 import type { ImageToolRuntime } from '../tools/image-tools.js';
 import type { ProgressEvent } from './progress.js';
 import type { ReasoningEffort, StoredMessage, SessionOpeningContext } from '../store.js';
-import type { Hindsight } from '../memory/hindsight.js';
+import { RECALL_SKIPPED_SOURCE_KINDS, type Hindsight } from '../memory/hindsight.js';
 import { logError, logInfo } from '../log.js';
 import { readOnlyTools } from '../subagent/code-mode.js';
 import type { SubagentCoordinator } from '../subagent/subagent-coordinator.js';
@@ -68,12 +68,13 @@ export async function ask(store: Store, session: string, config: AgentConfig): P
   if (!config.storedInput) throw new Error('ask requires an already persisted input message');
   try {
     const prepared = await prepareAsk(store, session, config);
-    const { transcript, storedInput, tools: availableTools, googleRuntime, initialAskContext } = prepared;
+    const { transcript, storedInput, tools: availableTools, googleRuntime, initialAskContext, replayedMemoryIds } = prepared;
     const { input } = transcript;
     const availableToolNames: ReadonlySet<string> = new Set(availableTools.map(tool => String(tool.name)));
     // Tool calls and outputs are replayed after the message that triggered them, so later asks keep what this ask read and did.
     const toolWork = new Map<string, unknown[]>([[storedInput.id, initialAskContext]]);
     let toolOwnerId = storedInput.id;
+    let hasRecalled = prepared.recalled;
     let forceImageSave = false;
     let imageSaveRequiredAttempted = false;
     let imageSaveSucceeded = false;
@@ -86,7 +87,19 @@ export async function ask(store: Store, session: string, config: AgentConfig): P
     };
     const acceptSteer = async (steer: StoredMessage, turn: number, status: 'consumed' | 'consumed_late'): Promise<void> => {
       logTrace('steer_consume', { askId: config.askId, traceId: config.traceId, sessionId: session, turn, inputMessageId: steer.source.discordMessageId ?? steer.id, status });
-      await transcript.appendSteer(steer);
+      const historyBeforeSteer = [...transcript.contextMessages];
+      let memoryItem: { role: 'user'; content: string } | undefined;
+      if (!hasRecalled && config.hindsight && !RECALL_SKIPPED_SOURCE_KINDS.includes(steer.source.sourceKind ?? '')) {
+        hasRecalled = true;
+        const memory = await config.hindsight.prepare(store, session, steer, historyBeforeSteer, config.onProgress, config.memoryWriteAllowed, replayedMemoryIds);
+        if (memory) memoryItem = { role: 'user', content: memory };
+      }
+      await transcript.appendSteer(steer, memoryItem ? [memoryItem] : []);
+      if (memoryItem) {
+        const items = toolWork.get(steer.id) ?? [];
+        items.push(memoryItem);
+        toolWork.set(steer.id, items);
+      }
       config.onSteerPersisted?.(steer.id);
       toolOwnerId = steer.id;
     };
