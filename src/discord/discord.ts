@@ -1,5 +1,5 @@
 import { DEFAULT_SCHEDULE_TIMEZONE, localDate } from '../timezone.js';
-import { ActivityType, Client, EmbedBuilder, GatewayIntentBits, MessageReferenceType, MessageFlags, PermissionFlagsBits, type Presence, Routes, SlashCommandBuilder } from 'discord.js';
+import { ActivityType, Client, EmbedBuilder, GatewayIntentBits, MessageReferenceType, MessageFlags, Partials, PermissionFlagsBits, type Presence, Routes, SlashCommandBuilder } from 'discord.js';
 import { execFile } from 'node:child_process';
 import type { Store, StoredMessage } from '../store.js';
 import { ask, isNoReply, type AgentConfig } from '../agent/agent.js';
@@ -44,7 +44,10 @@ const modelListCache = new Map<string, { expiresAt: number; models: Promise<stri
 const MODEL_TTL = 10 * 60_000;
 // Anthropic prompt cache lasts at most one hour; after idle expiry, a new session is cheaper than recomputing the old one.
 const IDLE_SESSION_RESET_MS = 55 * 60_000;
+const REACTION_DEBOUNCE_MS = 5_000;
 const MEDIA_MODEL_SEGMENTS = new Set(['img', 'image', 'images', 'video', 'videos']);
+type ReactionInput = { channelId: string; authorId: string; authorName?: string; targetMessageId: string; excerpt: string; emoji: string; eventTime: string };
+type PendingReactionBatch = { timer: ReturnType<typeof setTimeout>; authorId: string; authorName?: string; eventTime: string; targets: Map<string, { excerpt: string; emojis: string[] }> };
 type OutputChannel = { send(content: string, options?: { files?: Array<{ attachment: string; name: string }> }): Promise<unknown> };
 type AskJob = {
   storedInput: StoredMessage;
@@ -70,6 +73,7 @@ class DiscordHandler {
   private readonly activeAsks = new Map<string, { askId: string; progress: ProgressRenderer; acceptsSteer: boolean }>();
   private readonly pendingSteer = new Map<string, Array<Promise<StoredMessage>>>();
   private readonly consumedSteerMessageIds = new Map<string, Set<string>>();
+  private readonly pendingReactions = new Map<string, PendingReactionBatch>();
   private scheduler?: Scheduler;
   private botIdentity?: { id: string; name: string };
   private readonly outputChannel: (id: string) => Promise<OutputChannel | undefined>;
@@ -120,6 +124,8 @@ class DiscordHandler {
 
   async close(): Promise<void> {
     this.stopping = true;
+    for (const pending of this.pendingReactions.values()) clearTimeout(pending.timer);
+    this.pendingReactions.clear();
     this.subagentCoordinator.freeze();
     await this.memoryCoordinator?.quiesce();
     await this.scheduler?.stop();
@@ -131,7 +137,7 @@ class DiscordHandler {
   }
 
   queueStatus(channelId: string): 'idle' | 'busy' { return this.queues.has(channelId) ? 'busy' : 'idle'; }
-  canStopChannel(channelId: string): boolean { return !this.queues.has(channelId) && !this.ingressTails.has(channelId) && ![...this.backgroundWork.values()].some(work => work.outputChannelId === channelId); }
+  canStopChannel(channelId: string): boolean { return !this.queues.has(channelId) && !this.ingressTails.has(channelId) && !this.pendingReactions.has(channelId) && ![...this.backgroundWork.values()].some(work => work.outputChannelId === channelId); }
 
   private reserveIngress(channelId: string): { ready: Promise<void>; release: () => void } {
     const ready = this.ingressTails.get(channelId) ?? Promise.resolve();
@@ -191,87 +197,206 @@ class DiscordHandler {
         if (botInput) return Boolean(message.mentionsBot && policy.botReply);
         return policy.replyMode === 'all' || (policy.replyMode === 'mention' && Boolean(message.mentionsBot));
       };
-      const steerTarget = this.activeAsks.get(message.channelId);
-      const canSteer = mode === 'steer' && Boolean(steerTarget?.acceptsSteer) && this.queues.get(message.channelId)?.pending === 1 && shouldAsk(true);
+      const canSteer = mode === 'steer' && this.canSteerChannel(message.channelId) && shouldAsk(true);
       if (!canSteer && !shouldAsk()) { releaseIngress(); await preparation; this.memoryCoordinator?.notifyReady(); return; }
       const prepared = preparation.then(() => {
         stored = this.store.message(stored.id)!;
         this.memoryCoordinator?.notifyReady();
         return stored;
       });
-      if (canSteer && steerTarget) {
-        const pending = this.pendingSteer.get(message.channelId) ?? [];
-        pending.push(prepared);
-        this.pendingSteer.set(message.channelId, pending);
-        steerTarget.progress.event({ type: 'steer', speaker: message.authorName, message: content || '[附件]' });
-        logTrace('steer_enqueue', { traceId, parentAskId: steerTarget.askId, inputMessageId: message.messageId ?? stored.id, sessionId: stored.sessionId, queueLength: pending.length, queueIndex: pending.length - 1 });
+      if (canSteer) {
+        this.enqueueSteer(message.channelId, { traceId, inputMessageId: message.messageId ?? stored.id, sessionId: stored.sessionId, prepared, speaker: message.authorName, message: content || '[附件]' });
         releaseIngress();
         return;
       }
-      const askId = stored.id;
-      const stopTyping = this.startTyping(message.channelId, message.sendTyping);
-      const queued = this.enqueue(message.channelId, async () => {
-        const config = this.getRuntime().discord;
-        if (!shouldAsk()) { await preparation; this.memoryCoordinator?.notifyReady(); return; }
-        await prepared;
-        let progress: ProgressRenderer | undefined;
-        let askSucceeded = false;
-        try {
-          const model = this.store.channelState(message.channelId, config.defaultModel).model;
-          const openingContext = await this.sessionOpeningContext(stored.sessionId, message.channelId);
-          logTrace('discord_ask_start', { askId, traceId, inputMessageId: message.messageId ?? stored.id, sessionId: stored.sessionId, channelId: message.channelId });
-          progress = new ProgressRenderer({ send: async content => { const target = await this.outputChannel(message.channelId); if (!target) throw new Error('Progress message channel is unavailable'); const sent = await target.send(content); this.refreshTyping(message.channelId); return { edit: async updated => { if (!sent || typeof sent !== 'object' || !('edit' in sent)) throw new Error('Progress message did not return an editable message'); await (sent as { edit(options: { content: string; flags: number }): Promise<unknown> }).edit({ content: updated, flags: MessageFlags.SuppressEmbeds }); }, delete: async () => { if (!sent || typeof sent !== 'object' || !('delete' in sent)) throw new Error('Progress message did not return a deletable message'); await (sent as { delete(): Promise<unknown> }).delete(); } }; } });
-          const active = { askId, progress, acceptsSteer: true };
-          this.activeAsks.set(message.channelId, active);
-          const runtime = this.getRuntime();
-          await this.runAgent({
-            storedInput: stored, model, channelId: message.channelId, outputChannelId: message.channelId, requesterId: message.authorId, messageId: message.messageId, reply: message.reply,
-            beforeAsk: async discordTools => {
-              if (!message.reference?.messageId) return;
-              try { logInfo('tool_call', { tool: 'discord_read', source: 'internal', sessionId: stored.sessionId }); await discordTools.execute('discord_read', { action: 'message', channelId: message.reference.channelId, messageId: message.reference.messageId }); }
-              catch (error) { logWarn('Discord referenced message could not be retrieved', error); }
-            },
-            agent: {
-              askId, traceId,
-              consumedSteerMessageIds: this.consumedSteerMessageIds.get(stored.sessionId),
-              openingContext,
-              onProgress: event => progress?.event(event),
-              subagent: this.channelSubagent(message.channelId, runtime.settings.subagent),
-              subagentCoordinator: this.subagentCoordinator,
-              subagentOrigin: { channelId: message.channelId, outputChannelId: message.channelId, entryKind: 'normal', requesterId: message.authorId, triggerInputId: stored.id },
-              discordContext: { channelId: message.channelId, messageId: message.messageId, requesterId: message.authorId },
-              consumeSteer: async () => this.pendingSteer.get(message.channelId)?.[0],
-              onSteerPersisted: storedMessageId => {
-                let consumed = this.consumedSteerMessageIds.get(stored.sessionId);
-                if (!consumed) this.consumedSteerMessageIds.set(stored.sessionId, consumed = new Set());
-                consumed.add(storedMessageId);
-                progress?.event({ type: 'steer_read' });
-                const pending = this.pendingSteer.get(message.channelId);
-                if (pending?.length) pending.shift();
-                logTrace('steer_dequeue', { askId, traceId, sessionId: stored.sessionId, storedMessageId, remaining: pending?.length ?? 0 });
-                if (!pending?.length) this.pendingSteer.delete(message.channelId);
-              },
-              onAskFinishing: () => { active.acceptsSteer = false; stopTyping?.(); },
-            },
-          });
-          askSucceeded = true;
-        } catch (error) {
-          const failureKind = error instanceof AttachmentInputError ? ` (${error.code}${error.code === 'request_rejected' && error.status ? ` HTTP ${error.status}` : ''})` : '';
-          logError(`Discord message ask failed${failureKind} channel=${message.channelId} message=${message.messageId ?? 'unknown'}`, error, { deduplicationKey: `Discord message ask failed${failureKind} channel=${message.channelId}` });
-          const pending = this.pendingSteer.get(message.channelId) ?? [];
-          logTrace('steer_queue_discard', { askId, traceId, sessionId: stored.sessionId, count: pending.length, reason: 'ask_error_cleanup' });
-          pending.splice(0);
-          this.pendingSteer.delete(message.channelId);
-        } finally {
-          this.activeAsks.delete(message.channelId);
-          logTrace('discord_ask_end', { askId, traceId, sessionId: stored.sessionId, succeeded: askSucceeded, pendingSteer: this.pendingSteer.get(message.channelId)?.length ?? 0 });
-          if (!this.pendingSteer.get(message.channelId)?.length) this.pendingSteer.delete(message.channelId);
-        }
-        await progress?.finish();
+      const queued = this.enqueueChannelAsk({
+        channelId: message.channelId,
+        askId: stored.id,
+        traceId,
+        inputMessageId: message.messageId ?? stored.id,
+        sessionId: stored.sessionId,
+        requesterId: message.authorId,
+        messageId: message.messageId,
+        prepared,
+        reply: message.reply,
+        sendTyping: message.sendTyping,
+        errorLabel: 'Discord message ask failed',
+        beforeWait: async () => {
+          if (shouldAsk()) return true;
+          await preparation;
+          this.memoryCoordinator?.notifyReady();
+          return false;
+        },
+        beforeAsk: async discordTools => {
+          if (!message.reference?.messageId) return;
+          try { logInfo('tool_call', { tool: 'discord_read', source: 'internal', sessionId: stored.sessionId }); await discordTools.execute('discord_read', { action: 'message', channelId: message.reference.channelId, messageId: message.reference.messageId }); }
+          catch (error) { logWarn('Discord referenced message could not be retrieved', error); }
+        },
       });
       releaseIngress();
-      try { await queued; } finally { stopTyping?.(); }
+      await queued;
     } finally { releaseIngress(); }
+  }
+
+  reaction(input: ReactionInput): void {
+    if (this.stopping || !this.store.isTrackedChannel(input.channelId)) return;
+    let batch = this.pendingReactions.get(input.channelId);
+    if (batch) {
+      clearTimeout(batch.timer);
+      batch.authorId = input.authorId;
+      batch.authorName = input.authorName;
+      batch.eventTime = input.eventTime;
+    } else {
+      batch = { timer: undefined as unknown as ReturnType<typeof setTimeout>, authorId: input.authorId, authorName: input.authorName, eventTime: input.eventTime, targets: new Map() };
+      this.pendingReactions.set(input.channelId, batch);
+    }
+    let target = batch.targets.get(input.targetMessageId);
+    if (!target) {
+      target = { excerpt: input.excerpt, emojis: [] };
+      batch.targets.set(input.targetMessageId, target);
+    }
+    if (!target.emojis.includes(input.emoji)) target.emojis.push(input.emoji);
+    batch.timer = setTimeout(() => {
+      this.pendingReactions.delete(input.channelId);
+      void this.flushReactions(input.channelId, batch).catch(error => logError(`Discord reaction handler failed channel=${input.channelId}`, error));
+    }, REACTION_DEBOUNCE_MS);
+  }
+
+  private async flushReactions(channelId: string, batch: PendingReactionBatch): Promise<void> {
+    if (this.stopping || !this.store.isTrackedChannel(channelId)) return;
+    const content = [...batch.targets.entries()]
+      .map(([targetMessageId, target]) => `- msg=${targetMessageId}（「${target.excerpt}」）：${target.emojis.join(' ')}`)
+      .join('\n');
+    const ingress = this.reserveIngress(channelId);
+    await ingress.ready;
+    const releaseIngress = ingress.release;
+    try {
+      if (this.stopping) { releaseIngress(); return; }
+      const stateAtIngestion = this.channelSessionForWrite(channelId);
+      const { message: stored } = this.store.addReadyMessage(stateAtIngestion.sessionId, 'user', content, {
+        sourceKind: 'discord_reaction',
+        authorId: batch.authorId,
+        authorName: batch.authorName,
+        channelId,
+        eventTime: batch.eventTime,
+      });
+      const traceId = stored.id;
+      if (this.store.channelMode(channelId) === 'steer' && this.canSteerChannel(channelId)) {
+        const steerPreview = [...batch.targets.values()].flatMap(target => target.emojis).join(' ');
+        this.enqueueSteer(channelId, { traceId, inputMessageId: stored.id, sessionId: stored.sessionId, prepared: Promise.resolve(stored), speaker: batch.authorName, message: steerPreview });
+        releaseIngress();
+        return;
+      }
+      const queued = this.enqueueChannelAsk({
+        channelId,
+        askId: stored.id,
+        traceId,
+        inputMessageId: stored.id,
+        sessionId: stored.sessionId,
+        requesterId: batch.authorId,
+        prepared: Promise.resolve(stored),
+        errorLabel: 'Discord reaction ask failed',
+        reply: async (body, options) => {
+          const target = await this.outputChannel(channelId);
+          if (!target) throw new Error('Reaction output channel unavailable');
+          return target.send(body, options);
+        },
+        beforeWait: async () => !this.stopping,
+      });
+      releaseIngress();
+      await queued;
+    } finally { releaseIngress(); }
+  }
+
+  private canSteerChannel(channelId: string): boolean {
+    if (this.stopping) return false;
+    const steerTarget = this.activeAsks.get(channelId);
+    return Boolean(steerTarget?.acceptsSteer) && this.queues.get(channelId)?.pending === 1;
+  }
+
+  private enqueueSteer(channelId: string, options: { traceId: string; inputMessageId: string; sessionId: string; prepared: Promise<StoredMessage>; speaker?: string; message: string }): void {
+    const steerTarget = this.activeAsks.get(channelId);
+    if (!steerTarget) return;
+    const pending = this.pendingSteer.get(channelId) ?? [];
+    pending.push(options.prepared);
+    this.pendingSteer.set(channelId, pending);
+    steerTarget.progress.event({ type: 'steer', speaker: options.speaker, message: options.message });
+    logTrace('steer_enqueue', { traceId: options.traceId, parentAskId: steerTarget.askId, inputMessageId: options.inputMessageId, sessionId: options.sessionId, queueLength: pending.length, queueIndex: pending.length - 1 });
+  }
+
+  private enqueueChannelAsk(options: {
+    channelId: string;
+    askId: string;
+    traceId: string;
+    inputMessageId: string;
+    sessionId: string;
+    requesterId: string;
+    messageId?: string;
+    prepared: Promise<StoredMessage>;
+    reply: TextMessage['reply'];
+    sendTyping?: () => Promise<unknown>;
+    errorLabel: string;
+    beforeWait?: () => Promise<boolean>;
+    beforeAsk?: (discordTools: DiscordToolRuntime) => Promise<void>;
+  }): Promise<void> {
+    const { channelId, askId, traceId, inputMessageId, sessionId } = options;
+    const stopTyping = this.startTyping(channelId, options.sendTyping);
+    const queued = this.enqueue(channelId, async () => {
+      const config = this.getRuntime().discord;
+      if (options.beforeWait && !(await options.beforeWait())) return;
+      const stored = await options.prepared;
+      let progress: ProgressRenderer | undefined;
+      let askSucceeded = false;
+      try {
+        const model = this.store.channelState(channelId, config.defaultModel).model;
+        const openingContext = await this.sessionOpeningContext(sessionId, channelId);
+        logTrace('discord_ask_start', { askId, traceId, inputMessageId, sessionId, channelId });
+        progress = new ProgressRenderer({ send: async content => { const target = await this.outputChannel(channelId); if (!target) throw new Error('Progress message channel is unavailable'); const sent = await target.send(content); this.refreshTyping(channelId); return { edit: async updated => { if (!sent || typeof sent !== 'object' || !('edit' in sent)) throw new Error('Progress message did not return an editable message'); await (sent as { edit(options: { content: string; flags: number }): Promise<unknown> }).edit({ content: updated, flags: MessageFlags.SuppressEmbeds }); }, delete: async () => { if (!sent || typeof sent !== 'object' || !('delete' in sent)) throw new Error('Progress message did not return a deletable message'); await (sent as { delete(): Promise<unknown> }).delete(); } }; } });
+        const active = { askId, progress, acceptsSteer: true };
+        this.activeAsks.set(channelId, active);
+        const runtime = this.getRuntime();
+        await this.runAgent({
+          storedInput: stored, model, channelId, outputChannelId: channelId, requesterId: options.requesterId, messageId: options.messageId, reply: options.reply,
+          beforeAsk: options.beforeAsk,
+          agent: {
+            askId, traceId,
+            consumedSteerMessageIds: this.consumedSteerMessageIds.get(sessionId),
+            openingContext,
+            onProgress: event => progress?.event(event),
+            subagent: this.channelSubagent(channelId, runtime.settings.subagent),
+            subagentCoordinator: this.subagentCoordinator,
+            subagentOrigin: { channelId, outputChannelId: channelId, entryKind: 'normal', requesterId: options.requesterId, triggerInputId: stored.id },
+            discordContext: { channelId, messageId: options.messageId, requesterId: options.requesterId },
+            consumeSteer: async () => this.pendingSteer.get(channelId)?.[0],
+            onSteerPersisted: storedMessageId => {
+              let consumed = this.consumedSteerMessageIds.get(sessionId);
+              if (!consumed) this.consumedSteerMessageIds.set(sessionId, consumed = new Set());
+              consumed.add(storedMessageId);
+              progress?.event({ type: 'steer_read' });
+              const pending = this.pendingSteer.get(channelId);
+              if (pending?.length) pending.shift();
+              logTrace('steer_dequeue', { askId, traceId, sessionId, storedMessageId, remaining: pending?.length ?? 0 });
+              if (!pending?.length) this.pendingSteer.delete(channelId);
+            },
+            onAskFinishing: () => { active.acceptsSteer = false; stopTyping?.(); },
+          },
+        });
+        askSucceeded = true;
+      } catch (error) {
+        const failureKind = error instanceof AttachmentInputError ? ` (${error.code}${error.code === 'request_rejected' && error.status ? ` HTTP ${error.status}` : ''})` : '';
+        logError(`${options.errorLabel}${failureKind} channel=${channelId} message=${options.messageId ?? 'unknown'}`, error, { deduplicationKey: `${options.errorLabel}${failureKind} channel=${channelId}` });
+        const pending = this.pendingSteer.get(channelId) ?? [];
+        logTrace('steer_queue_discard', { askId, traceId, sessionId, count: pending.length, reason: 'ask_error_cleanup' });
+        pending.splice(0);
+        this.pendingSteer.delete(channelId);
+      } finally {
+        this.activeAsks.delete(channelId);
+        logTrace('discord_ask_end', { askId, traceId, sessionId, succeeded: askSucceeded, pendingSteer: this.pendingSteer.get(channelId)?.length ?? 0 });
+        if (!this.pendingSteer.get(channelId)?.length) this.pendingSteer.delete(channelId);
+      }
+      await progress?.finish();
+    });
+    return queued.finally(() => { stopTyping?.(); });
   }
 
   async command(context: CommandContext): Promise<void> {
@@ -920,7 +1045,11 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   let finish!: () => void;
   const lifetime = new Promise<void>(resolve => { finish = resolve; });
   let exitCode = 0;
-  const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildPresences], rest: { retries: 0 } });
+  const client = new Client({
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildPresences, GatewayIntentBits.GuildMessageReactions],
+    partials: [Partials.Message, Partials.Channel, Partials.Reaction],
+    rest: { retries: 0 },
+  });
   const requestRestart = managed ? async () => {
     exitCode = 75;
     await shutdown();
@@ -1025,6 +1154,41 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
       .catch(error => logError(`Discord message handler failed channel=${message.channelId} message=${message.id}`, error));
     if (isErrorWebhook) void withoutLogMention(handle);
     else void handle();
+  });
+  client.on('messageReactionAdd', async (reaction, user) => {
+    try {
+      const botUserId = client.user?.id;
+      if (!botUserId || user.id !== getRuntime().discord.ownerId || !store.isTrackedChannel(reaction.message.channelId)) return;
+      if (reaction.partial) await reaction.fetch();
+      if (reaction.message.partial) await reaction.message.fetch();
+      if (reaction.message.author?.id !== botUserId) return;
+      const emoji = reaction.emoji.id
+        ? `<${reaction.emoji.animated ? 'a' : ''}:${reaction.emoji.name ?? 'emoji'}:${reaction.emoji.id}>`
+        : (reaction.emoji.name ?? '');
+      if (!emoji) return;
+      if (user.partial) {
+        try { await user.fetch(); } catch { /* fall back to cached user fields */ }
+      }
+      const member = reaction.message.guild
+        ? reaction.message.guild.members.cache.get(user.id) ?? await reaction.message.guild.members.fetch(user.id).catch(() => undefined)
+        : undefined;
+      const authorName = member?.displayName ?? user.globalName ?? user.username ?? undefined;
+      const normalized = reaction.message.content?.replace(/\s+/g, ' ').trim() ?? '';
+      const excerpt = normalized
+        ? (normalized.length > 120 ? `${normalized.slice(0, 120)}…` : normalized)
+        : (reaction.message.attachments.size > 0 ? '[附件]' : '[無文字內容]');
+      handler.reaction({
+        channelId: reaction.message.channelId,
+        authorId: user.id,
+        authorName,
+        targetMessageId: reaction.message.id,
+        excerpt,
+        emoji,
+        eventTime: new Date().toISOString(),
+      });
+    } catch (error) {
+      logError(`Discord reaction listener failed channel=${reaction.message.channelId} message=${reaction.message.id}`, error);
+    }
   });
   client.on('interactionCreate', interaction => {
     if (interaction.isAutocomplete()) { const runtime = getRuntime(); void handleAutocomplete(runtime.discord, interaction, runtime.settings.image).catch(error => logWarn('Discord autocomplete handler failed', error)); }
