@@ -44,8 +44,10 @@ const modelListCache = new Map<string, { expiresAt: number; models: Promise<stri
 const MODEL_TTL = 10 * 60_000;
 // Anthropic prompt cache lasts at most one hour; after idle expiry, a new session is cheaper than recomputing the old one.
 const IDLE_SESSION_RESET_MS = 55 * 60_000;
+const REACTION_DEBOUNCE_MS = 3_000;
 const MEDIA_MODEL_SEGMENTS = new Set(['img', 'image', 'images', 'video', 'videos']);
 type ReactionInput = { channelId: string; authorId: string; authorName?: string; targetMessageId: string; excerpt: string; emoji: string; eventTime: string };
+type PendingReactionBatch = { timer?: ReturnType<typeof setTimeout>; authorId: string; authorName?: string; eventTime: string; targets: Map<string, { excerpt: string; emojis: string[] }> };
 type OutputChannel = { send(content: string, options?: { files?: Array<{ attachment: string; name: string }> }): Promise<unknown>; sendTyping?: () => Promise<unknown> };
 type AskJob = {
   storedInput: StoredMessage;
@@ -71,6 +73,7 @@ class DiscordHandler {
   private readonly activeAsks = new Map<string, { askId: string; progress: ProgressRenderer; acceptsSteer: boolean }>();
   private readonly pendingSteer = new Map<string, Array<Promise<StoredMessage>>>();
   private readonly consumedSteerMessageIds = new Map<string, Set<string>>();
+  private readonly pendingReactions = new Map<string, PendingReactionBatch>();
   private scheduler?: Scheduler;
   private botIdentity?: { id: string; name: string };
   private readonly outputChannel: (id: string) => Promise<OutputChannel | undefined>;
@@ -121,6 +124,8 @@ class DiscordHandler {
 
   async close(): Promise<void> {
     this.stopping = true;
+    for (const pending of this.pendingReactions.values()) if (pending.timer) clearTimeout(pending.timer);
+    this.pendingReactions.clear();
     this.subagentCoordinator.freeze();
     await this.memoryCoordinator?.quiesce();
     await this.scheduler?.stop();
@@ -132,7 +137,7 @@ class DiscordHandler {
   }
 
   queueStatus(channelId: string): 'idle' | 'busy' { return this.queues.has(channelId) ? 'busy' : 'idle'; }
-  canStopChannel(channelId: string): boolean { return !this.queues.has(channelId) && !this.ingressTails.has(channelId) && ![...this.backgroundWork.values()].some(work => work.outputChannelId === channelId); }
+  canStopChannel(channelId: string): boolean { return !this.queues.has(channelId) && !this.ingressTails.has(channelId) && !this.pendingReactions.has(channelId) && ![...this.backgroundWork.values()].some(work => work.outputChannelId === channelId); }
 
   private reserveIngress(channelId: string): { ready: Promise<void>; release: () => void } {
     const ready = this.ingressTails.get(channelId) ?? Promise.resolve();
@@ -236,7 +241,39 @@ class DiscordHandler {
   async reaction(input: ReactionInput): Promise<void> {
     if (this.stopping || !this.store.isTrackedChannel(input.channelId)) return;
     const { channelId } = input;
-    const content = `- msg=${input.targetMessageId}（「${input.excerpt}」）：${input.emoji}`;
+    let batch = this.pendingReactions.get(channelId);
+    if (batch) {
+      if (batch.timer) clearTimeout(batch.timer);
+      batch.timer = undefined;
+      batch.authorId = input.authorId;
+      batch.authorName = input.authorName;
+      batch.eventTime = input.eventTime;
+    } else {
+      batch = { authorId: input.authorId, authorName: input.authorName, eventTime: input.eventTime, targets: new Map() };
+    }
+    let target = batch.targets.get(input.targetMessageId);
+    if (!target) {
+      target = { excerpt: input.excerpt, emojis: [] };
+      batch.targets.set(input.targetMessageId, target);
+    }
+    if (!target.emojis.includes(input.emoji)) target.emojis.push(input.emoji);
+    if (this.store.channelMode(channelId) === 'steer' && this.canSteerChannel(channelId)) {
+      this.pendingReactions.delete(channelId);
+      await this.flushReactions(channelId, batch);
+      return;
+    }
+    this.pendingReactions.set(channelId, batch);
+    batch.timer = setTimeout(() => {
+      this.pendingReactions.delete(channelId);
+      void this.flushReactions(channelId, batch).catch(error => logError(`Discord reaction handler failed channel=${channelId}`, error));
+    }, REACTION_DEBOUNCE_MS);
+  }
+
+  private async flushReactions(channelId: string, batch: PendingReactionBatch): Promise<void> {
+    if (this.stopping || !this.store.isTrackedChannel(channelId)) return;
+    const content = [...batch.targets.entries()]
+      .map(([targetMessageId, target]) => `- msg=${targetMessageId}（「${target.excerpt}」）：${target.emojis.join(' ')}`)
+      .join('\n');
     const ingress = this.reserveIngress(channelId);
     await ingress.ready;
     const releaseIngress = ingress.release;
@@ -245,14 +282,15 @@ class DiscordHandler {
       const stateAtIngestion = this.channelSessionForWrite(channelId);
       const { message: stored } = this.store.addReadyMessage(stateAtIngestion.sessionId, 'user', content, {
         sourceKind: 'discord_reaction',
-        authorId: input.authorId,
-        authorName: input.authorName,
+        authorId: batch.authorId,
+        authorName: batch.authorName,
         channelId,
-        eventTime: input.eventTime,
+        eventTime: batch.eventTime,
       });
       const traceId = stored.id;
       if (this.store.channelMode(channelId) === 'steer' && this.canSteerChannel(channelId)) {
-        this.enqueueSteer(channelId, { traceId, inputMessageId: stored.id, sessionId: stored.sessionId, prepared: Promise.resolve(stored), speaker: input.authorName, message: input.emoji });
+        const steerPreview = [...batch.targets.values()].flatMap(item => item.emojis).join(' ');
+        this.enqueueSteer(channelId, { traceId, inputMessageId: stored.id, sessionId: stored.sessionId, prepared: Promise.resolve(stored), speaker: batch.authorName, message: steerPreview });
         releaseIngress();
         return;
       }
@@ -262,7 +300,7 @@ class DiscordHandler {
         traceId,
         inputMessageId: stored.id,
         sessionId: stored.sessionId,
-        requesterId: input.authorId,
+        requesterId: batch.authorId,
         prepared: Promise.resolve(stored),
         errorLabel: 'Discord reaction ask failed',
         initialStatus: '處理表情回應',
