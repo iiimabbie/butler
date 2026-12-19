@@ -44,7 +44,7 @@ const modelListCache = new Map<string, { expiresAt: number; models: Promise<stri
 const MODEL_TTL = 10 * 60_000;
 // Anthropic prompt cache lasts at most one hour; after idle expiry, a new session is cheaper than recomputing the old one.
 const IDLE_SESSION_RESET_MS = 55 * 60_000;
-const REACTION_STEER_WINDOW_MS = 3_000;
+const REACTION_STEER_WINDOW_MS = 8_000;
 const MEDIA_MODEL_SEGMENTS = new Set(['img', 'image', 'images', 'video', 'videos']);
 type ReactionInput = { channelId: string; authorId: string; authorName?: string; targetMessageId: string; excerpt: string; emoji: string; eventTime: string };
 type OutputChannel = { send(content: string, options?: { files?: Array<{ attachment: string; name: string }> }): Promise<unknown>; sendTyping?: () => Promise<unknown> };
