@@ -697,23 +697,95 @@ class DiscordHandler {
   }
 }
 
+type CodeFence = { char: '`' | '~'; len: number; opener: string };
+
+function nextCodeFence(fence: CodeFence | null, line: string): CodeFence | null {
+  if (!fence) {
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) return null;
+    const marker = match[1]!;
+    const char = marker[0] as '`' | '~';
+    const info = match[2] ?? '';
+    if (char === '`' && info.includes('`')) return null;
+    const lang = info.trim().split(/\s+/)[0] ?? '';
+    const opener = `${marker}${lang}`;
+    if (opener.length > 64) return null;
+    return { char, len: marker.length, opener };
+  }
+  const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  if (close && close[1]![0] === fence.char && close[1]!.length >= fence.len) return null;
+  return fence;
+}
+
 function splitDiscordText(text: string): string[] {
   const lowerText = text.toLowerCase();
   const chunks: string[] = [];
+  let activeFence: CodeFence | null = null;
+
   for (let offset = 0; offset < text.length;) {
-    let end = Math.min(offset + DISCORD_MESSAGE_LIMIT, text.length);
+    const prefix = activeFence ? `${activeFence.opener}\n` : '';
+    if (prefix.length + (text.length - offset) <= DISCORD_MESSAGE_LIMIT) {
+      chunks.push(prefix + text.slice(offset));
+      break;
+    }
+
+    let cursor = offset;
+    let fence: CodeFence | null = activeFence;
+    let bestEnd = -1;
+    let bestFence: CodeFence | null = activeFence;
+
+    while (cursor < text.length) {
+      const nl = text.indexOf('\n', cursor);
+      const lineEnd = nl === -1 ? text.length : nl + 1;
+      const lineText = text.slice(cursor, nl === -1 ? text.length : nl).replace(/\r$/, '');
+      const updatedFence = nextCodeFence(fence, lineText);
+      const closingLen = updatedFence ? (nl === -1 ? 1 : 0) + updatedFence.len : 0;
+
+      if (prefix.length + (lineEnd - offset) + closingLen > DISCORD_MESSAGE_LIMIT) break;
+
+      const openedHere = fence === null && updatedFence !== null;
+      if (!openedHere) {
+        bestEnd = lineEnd;
+        bestFence = updatedFence;
+      }
+      cursor = lineEnd;
+      fence = updatedFence;
+    }
+
+    if (bestEnd > offset) {
+      let body = text.slice(offset, bestEnd);
+      if (bestFence) body += `${body.endsWith('\n') ? '' : '\n'}${bestFence.char.repeat(bestFence.len)}`;
+      chunks.push(prefix + body);
+      offset = bestEnd;
+      activeFence = bestFence;
+      continue;
+    }
+
+    if (cursor > offset && fence !== null) {
+      offset = cursor;
+      activeFence = fence;
+      continue;
+    }
+
+    const closingLen = activeFence ? 1 + activeFence.len : 0;
+    const maxRaw = Math.max(1, DISCORD_MESSAGE_LIMIT - prefix.length - closingLen);
+    let end = Math.min(offset + maxRaw, text.length);
     if (end < text.length && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) end--;
     const open = lowerText.lastIndexOf('<http', end);
     if (open >= offset && open < end) {
       const close = text.indexOf('>', open);
-      if (close >= end && close - open + 1 <= DISCORD_MESSAGE_LIMIT) {
+      if (close >= end && close - open + 1 <= maxRaw) {
         if (open > offset) end = open;
         else end = close + 1;
       }
     }
-    chunks.push(text.slice(offset, end));
+    if (end <= offset) end = Math.min(offset + maxRaw, text.length);
+    let body = text.slice(offset, end);
+    if (activeFence) body += `\n${activeFence.char.repeat(activeFence.len)}`;
+    chunks.push(prefix + body);
     offset = end;
   }
+
   return chunks;
 }
 
