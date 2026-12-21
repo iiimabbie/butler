@@ -15,15 +15,19 @@ export class WebFetchExtractionError extends Error {
     this.name = 'WebFetchExtractionError';
   }
 }
-const SILENT_MENTION_MESSAGE = /\bHTTP\s+429\b|^429\b|\bLLM\s+HTTP\s+403\b|Compaction request failed with HTTP\s+403\b/i;
+const SILENT_MENTION_MESSAGE = /\bHTTP\s+(?:408|429|504)\b|^429\b|\bLLM\s+HTTP\s+403\b|Compaction request failed with HTTP\s+403\b|\btimed?\s*out\b|\bdeadline\s+exceeded\b|\bETIMEDOUT\b|逾時/i;
+const SILENT_MENTION_CODE = /TIMEOUT|ETIMEDOUT/i;
+const SILENT_MENTION_STATUS = new Set<unknown>([408, '408', 429, '429', 504, '504']);
 
 /** Errors that still post to the error webhook but should not ping the configured mention user. */
 export function isSilentMentionError(value: unknown, depth = 0): boolean {
   if (depth > 4) return false;
   if (typeof value === 'string') return SILENT_MENTION_MESSAGE.test(value);
   if (typeof value !== 'object' || value === null) return false;
-  const record = value as { status?: unknown; statusCode?: unknown; message?: unknown; cause?: unknown };
-  if (record.status === 429 || record.status === '429' || record.statusCode === 429 || record.statusCode === '429') return true;
+  const record = value as { name?: unknown; code?: unknown; status?: unknown; statusCode?: unknown; message?: unknown; cause?: unknown };
+  if (record.name === 'TimeoutError') return true;
+  if (typeof record.code === 'string' && SILENT_MENTION_CODE.test(record.code)) return true;
+  if (SILENT_MENTION_STATUS.has(record.status) || SILENT_MENTION_STATUS.has(record.statusCode)) return true;
   if (typeof record.message === 'string' && SILENT_MENTION_MESSAGE.test(record.message)) return true;
   return 'cause' in record && isSilentMentionError(record.cause, depth + 1);
 }
