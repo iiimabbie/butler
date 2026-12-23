@@ -43,11 +43,12 @@ export class AskTranscript {
     }
   }
 
-  async appendSteer(steer: StoredMessage): Promise<void> {
+  async appendSteer(steer: StoredMessage, contextItems: unknown[] = []): Promise<void> {
     this.contextMessages.push(steer);
     const steerInput = { role: 'user', content: steer.attachments.length ? await messageAttachmentContent(steer, this.config.attachmentDir ?? '', this.config.model, this.config.transcription) : formatStoredMessageText(steer) };
-    this.input.push(steerInput);
-    this.liveGroups.push({ items: [steerInput], protected: true });
+    const items = [steerInput, ...contextItems];
+    this.input.push(...items);
+    this.liveGroups.push({ items, protected: true });
   }
 }
 
@@ -60,6 +61,8 @@ export async function prepareAsk(store: Store, session: string, config: AgentCon
   tools: Array<Record<string, unknown>>;
   googleRuntime: GoogleToolRuntime | undefined;
   initialAskContext: unknown[];
+  recalled: boolean;
+  replayedMemoryIds: ReadonlySet<string>;
 }> {
   const storedInput = config.storedInput!;
   const storedHistory = store.messagesWithSources(session);
@@ -88,7 +91,8 @@ export async function prepareAsk(store: Store, session: string, config: AgentCon
   const savedAskContexts = store.askContexts(sessionMessages.filter(message => storedInput.id !== message.id).map(message => message.id));
   // Memories already in the replayed history (formatRecall lines from earlier recalls) are not sent again.
   const replayedMemoryIds = new Set([...JSON.stringify([...savedAskContexts.values()]).matchAll(/\[id=([0-9a-f-]{36})/g)].map(match => match[1]!));
-  const memory = config.hindsight && !RECALL_SKIPPED_SOURCE_KINDS.includes(storedInput.source.sourceKind ?? '') ? await config.hindsight.prepare(store, session, storedInput, sessionMessages.filter(message => storedHistory.indexOf(message) < currentIndex), config.onProgress, config.memoryWriteAllowed, replayedMemoryIds) : '';
+  const recalled = Boolean(config.hindsight && !RECALL_SKIPPED_SOURCE_KINDS.includes(storedInput.source.sourceKind ?? ''));
+  const memory = recalled ? await config.hindsight!.prepare(store, session, storedInput, sessionMessages.filter(message => storedHistory.indexOf(message) < currentIndex), config.onProgress, config.memoryWriteAllowed, replayedMemoryIds) : '';
   // Per-message context follows the history so the prefix above stays cacheable across messages.
   const askContextInput: unknown[] = memory ? [{ role: 'user', content: memory }] : [];
   const initialGroups = await Promise.all(sessionMessages.map(async message => {
@@ -119,7 +123,7 @@ export async function prepareAsk(store: Store, session: string, config: AgentCon
   await transcript.appendToolInput();
   const initialAskContext = [...askContextInput, ...transcript.input.slice(evidenceStart)];
   store.saveAskContext(storedInput.id, initialAskContext);
-  return { transcript, storedInput, storedHistory, currentIndex, openingInput, tools, googleRuntime, initialAskContext };
+  return { transcript, storedInput, storedHistory, currentIndex, openingInput, tools, googleRuntime, initialAskContext, recalled, replayedMemoryIds };
 }
 
 function formatOpeningContext(opening: SessionOpeningContext): string {
