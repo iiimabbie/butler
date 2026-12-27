@@ -25,7 +25,7 @@ _IMAGE = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 _AUDIO = {".aac", ".aif", ".aiff", ".flac", ".m4a", ".mp3", ".mpga", ".oga", ".ogg", ".opus", ".wav"}
 _GROQ_AUDIO = {".flac", ".m4a", ".mp3", ".mpga", ".oga", ".ogg", ".wav"}
 _VIDEO = {".mp4", ".mpeg", ".mpg", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv"}
-_TEXT = {".txt", ".text", ".md", ".markdown", ".json", ".jsonl", ".csv", ".tsv", ".xml", ".yaml", ".yml", ".toml", ".ini", ".py", ".js", ".ts", ".tsx", ".jsx", ".css", ".sql", ".sh", ".log", ".ipynb", ".rst"}
+_TEXT = {".txt", ".text", ".md", ".markdown", ".json", ".jsonl", ".csv", ".tsv", ".xml", ".yaml", ".yml", ".toml", ".ini", ".py", ".js", ".ts", ".tsx", ".jsx", ".css", ".sql", ".sh", ".bash", ".zsh", ".bat", ".cmd", ".ps1", ".log", ".ipynb", ".rst"}
 _DOCUMENT = {".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".odt", ".ods", ".odp", ".html", ".htm"}
 
 
