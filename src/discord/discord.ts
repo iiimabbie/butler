@@ -65,7 +65,7 @@ type AskJob = {
 
 class DiscordHandler {
   private readonly queues = new Map<string, { tail: Promise<void>; pending: number }>();
-  private readonly backgroundWork = new Map<string, { outputChannelId: string; done: Promise<void> }>();
+  private readonly backgroundWork = new Map<string, { outputChannelId: string; tail: Promise<void>; pending: number }>();
   private readonly ingressTails = new Map<string, Promise<void>>();
   private readonly activeIngestions = new Set<Promise<void>>();
   private readonly typing = new Map<string, { timer: ReturnType<typeof setInterval>; refs: number; send: () => void }>();
@@ -126,7 +126,7 @@ class DiscordHandler {
     await this.memoryCoordinator?.quiesce();
     await this.scheduler?.stop();
     await Promise.allSettled([...this.activeIngestions]);
-    await Promise.allSettled([...[...this.queues.values()].map(queue => queue.tail), ...[...this.backgroundWork.values()].map(work => work.done)]);
+    await Promise.allSettled([...[...this.queues.values()].map(queue => queue.tail), ...[...this.backgroundWork.values()].map(work => work.tail)]);
     await this.memoryCoordinator?.close();
     await this.localTools.close();
     await this.subagentCoordinator.drain();
@@ -509,7 +509,10 @@ class DiscordHandler {
     });
   }
 
-  enqueueScheduled(request: ScheduledTaskRequest): Promise<void> { return this.runBackground(request.job.id, request.outputChannelId, () => this.runScheduled(request)); }
+  enqueueScheduled(request: ScheduledTaskRequest): Promise<void> {
+    const sessionId = this.store.newSession();
+    return this.runBackground(sessionId, request.outputChannelId, () => this.runScheduled(request, sessionId));
+  }
 
   private startTyping(channelId: string, sendTyping?: () => Promise<unknown>): () => void {
     if (!sendTyping) return () => {};
@@ -639,11 +642,12 @@ class DiscordHandler {
     });
   }
 
-  private async runScheduled(request: ScheduledTaskRequest): Promise<void> {
-    const config = this.getRuntime().discord;
-    const model = request.job.model ?? this.getRuntime().settings.schedule?.model ?? this.store.channelState(request.outputChannelId, config.defaultModel).model;
+  private async runScheduled(request: ScheduledTaskRequest, sessionId: string): Promise<void> {
+    const runtime = this.getRuntime();
+    const config = runtime.discord;
+    const model = request.job.model ?? runtime.settings.schedule?.model ?? this.store.channelState(request.outputChannelId, config.defaultModel).model;
     // Each scheduled run starts in its own session.
-    const { message: storedInput } = this.store.addReadyMessage(this.store.newSession(), 'user', request.prompt, { sourceKind: 'scheduled_input', authorId: request.job.creatorId, channelId: request.outputChannelId, eventTime: request.run.scheduledAt });
+    const { message: storedInput } = this.store.addReadyMessage(sessionId, 'user', request.prompt, { sourceKind: 'scheduled_input', authorId: request.job.creatorId, channelId: request.outputChannelId, eventTime: request.run.scheduledAt });
     this.memoryCoordinator?.notifyReady();
     const target = await this.outputChannel(request.outputChannelId);
     if (!target) throw new Error('Scheduled output channel is unavailable');
@@ -657,6 +661,9 @@ class DiscordHandler {
         agent: {
           onProgress: event => progress.event(event),
           onAskFinishing: () => { stopTyping(); },
+          subagent: this.channelSubagent(request.outputChannelId, runtime.settings.subagent),
+          subagentCoordinator: this.subagentCoordinator,
+          subagentOrigin: { channelId: request.outputChannelId, outputChannelId: request.outputChannelId, entryKind: 'scheduled', requesterId: request.job.creatorId, triggerInputId: storedInput.id, model },
           discordContext: { channelId: request.outputChannelId },
         },
       });
@@ -698,7 +705,9 @@ class DiscordHandler {
         logError(`Subagent parent event failed event=${event.id}`, error);
       }
     };
-    const queued = this.enqueue(origin.channelId, work);
+    const queued = origin.entryKind === 'scheduled'
+      ? this.runBackground(event.parentSession, origin.outputChannelId, work)
+      : this.enqueue(origin.channelId, work);
     void queued.catch(error => logError(`Could not enqueue subagent parent event event=${event.id}`, error));
   }
 
@@ -784,7 +793,7 @@ class DiscordHandler {
   private async runChannelInput(storedInput: StoredMessage, input: NonNullable<import('../subagent/subagent-coordinator.js').SubagentSnapshot['origin']>,
     target: OutputChannel): Promise<void> {
     const runtime = this.getRuntime();
-    const model = this.store.channelState(input.channelId, runtime.discord.defaultModel).model;
+    const model = input.model ?? this.store.channelState(input.channelId, runtime.discord.defaultModel).model;
     const openingContext = await this.sessionOpeningContext(storedInput.sessionId, input.channelId);
     await this.runAgent({
       storedInput, model, channelId: input.channelId, outputChannelId: input.outputChannelId, requesterId: input.requesterId,
@@ -802,15 +811,18 @@ class DiscordHandler {
     if (!this.stopping) this.localTools.startQueuedDeploy();
   }
 
-  // One entry per running scheduled job; the scheduler never starts a job that is still running.
+  // Serializes a scheduled session's initial turn and any subagent follow-up events without blocking the channel queue.
   private runBackground(key: string, outputChannelId: string, work: () => Promise<void>): Promise<void> {
-    const done = Promise.resolve().then(work);
-    this.backgroundWork.set(key, { outputChannelId, done });
-    void done.finally(() => {
-      this.backgroundWork.delete(key);
+    const entry = this.backgroundWork.get(key) ?? { outputChannelId, tail: Promise.resolve(), pending: 0 };
+    this.backgroundWork.set(key, entry);
+    entry.pending++;
+    const next = entry.tail.catch(() => undefined).then(() => work());
+    entry.tail = next;
+    void next.finally(() => {
+      if (--entry.pending === 0) this.backgroundWork.delete(key);
       this.startQueuedDeploy();
     }).catch(() => undefined);
-    return done;
+    return next;
   }
 
   private enqueue(channelId: string, work: () => Promise<void>): Promise<void> {
