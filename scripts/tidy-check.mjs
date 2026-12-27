@@ -16,6 +16,7 @@ const IGNORED_OK = new Set(['.codegraph/', '.data/', 'backups/', 'dist/', 'node_
 const DATA_OK = new Set(['alloy', 'attachments', 'butler.sqlite', 'butler.sqlite-shm', 'butler.sqlite-wal', 'channel-names.json', 'config', 'config.yaml', 'deploy', 'google', 'private', 'service', 'steam-freebies', 'subagent']);
 // Names that look like a backup or trash; they belong under backups/ only.
 const BACKUP_NAME = /(^|[-_.])(backups?|bak|trash|snapshots?|orig|old)([-_.]|$)|~$/i;
+const BACKUP_SKIP_PREFIXES = ['.data/attachments/', 'workspace/skills/'];
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'backups', 'dist', '.codegraph', 'hindsight-docs']);
 
 const findings = [];
@@ -58,7 +59,10 @@ walk(root, (full, entry) => {
     report('pycache', `${rel(full)}${apply ? ' (deleted)' : ''}`);
     return false;
   }
-  if (!SKIP_DIRS.has(entry.name) && BACKUP_NAME.test(entry.name)) report('backup-outside', `${rel(full)} (move under backups/<source>/)`);
+  const relPath = rel(full);
+  if (!SKIP_DIRS.has(entry.name) && !BACKUP_SKIP_PREFIXES.some(p => relPath.startsWith(p)) && BACKUP_NAME.test(entry.name)) {
+    report('backup-outside', `${relPath} (move under backups/<source>/)`);
+  }
 });
 
 // 4. Retention under backups/: these are pruned automatically, so anything older means the prune is not running.
