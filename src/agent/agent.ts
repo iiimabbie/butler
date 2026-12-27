@@ -16,7 +16,7 @@ import type { ReasoningEffort, StoredMessage, SessionOpeningContext } from '../s
 import { RECALL_SKIPPED_SOURCE_KINDS, type Hindsight } from '../memory/hindsight.js';
 import { logError, logInfo } from '../log.js';
 import { readOnlyTools } from '../subagent/code-mode.js';
-import type { SubagentCoordinator } from '../subagent/subagent-coordinator.js';
+import type { SubagentCoordinator, SubagentOrigin } from '../subagent/subagent-coordinator.js';
 import { prepareAsk } from './ask-transcript.js';
 import { fitContext } from './context-pressure.js';
 import { executeCall, hasToolError } from './tool-execution.js';
@@ -59,7 +59,7 @@ export interface AgentConfig {
   workspaceDirectory?: string;
   subagent?: import('../config.js').ButlerConfig['subagent'];
   subagentCoordinator?: SubagentCoordinator;
-  subagentOrigin?: { channelId: string; outputChannelId: string; entryKind: 'normal' | 'scheduled' | 'notification'; requesterId?: string; triggerInputId?: string };
+  subagentOrigin?: SubagentOrigin;
   subagentEvent?: boolean;
 }
 
