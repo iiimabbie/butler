@@ -4,6 +4,7 @@ import { dirname, basename } from 'node:path';
 import { parse } from 'yaml';
 import type { WebConfig } from './tools/web-tools.js';
 import type { ImageConfig } from './tools/image-tools.js';
+import type { MapsConfig } from './tools/maps-tools.js';
 import type { AudioTranscriptionConfig } from './attachments/audio-transcription.js';
 import type { LogMethods } from './log.js';
 import { projectPath } from './paths.js';
@@ -22,6 +23,7 @@ export type ButlerConfig = {
   google?: GoogleClientConfig;
   memory?: { baseUrl: string; bankId: string; timeoutMs?: number };
   image?: ImageConfig;
+  maps?: MapsConfig;
   transcription?: AudioTranscriptionConfig;
   schedule?: { timezone?: string; model?: string };
   subagent?: { toolsEnabled: boolean; blockedModels: string[] };
@@ -49,7 +51,7 @@ export function readConfig(path = CONFIG_PATH): ButlerConfig {
 function validateConfig(raw: unknown): ButlerConfig {
   if (!isRecord(raw)) throw new Error('Butler config must be an object');
   const config: ButlerConfig = {};
-  for (const name of ['discord', 'llm', 'web', 'ui', 'google', 'memory', 'image', 'transcription', 'schedule', 'subagent', 'notifications', 'mail'] as const) {
+  for (const name of ['discord', 'llm', 'web', 'ui', 'google', 'memory', 'image', 'maps', 'transcription', 'schedule', 'subagent', 'notifications', 'mail'] as const) {
     if (raw[name] === undefined) continue;
     const section = name === 'subagent' && raw[name] === null ? {} : raw[name];
     if (!isRecord(section)) throw new Error(`Butler config ${name} must be an object`);
@@ -124,6 +126,10 @@ function validateConfig(raw: unknown): ButlerConfig {
       const identityReference = string('identityReferencePath');
       const identityReferencePath = identityReference === undefined ? undefined : projectPath(identityReference);
       config.image = { baseUrl: baseUrl.replace(/\/$/, ''), apiKey: string('apiKey'), model: requireSetting(string('model'), 'image.model'), timeoutMs: timeoutMs as number | undefined, identityReferencePath };
+    } else if (name === 'maps') {
+      const timeoutMs = section.timeoutMs;
+      if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || (timeoutMs as number) < 1 || (timeoutMs as number) > 120000)) throw new Error('Butler config maps.timeoutMs must be an integer from 1 to 120000');
+      config.maps = { apiKey: requireSetting(string('apiKey'), 'maps.apiKey'), timeoutMs: timeoutMs as number | undefined };
     } else if (name === 'transcription') {
       config.transcription = { apiKey: requireSetting(string('apiKey'), 'transcription.apiKey') };
     } else if (name === 'schedule') {

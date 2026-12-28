@@ -10,7 +10,7 @@ export const readOnlyTools: ReadonlySet<string> = new Set([
   'google_accounts_list', 'google_gmail_search', 'google_gmail_read', 'google_calendar_list_events',
   'google_tasks_read', 'google_drive_search', 'google_drive_read',
   'agent_reach', 'local_read', 'local_search', 'web_search', 'web_fetch', 'web_extract', 'web_usage',
-  'weather_forecast', 'skills_read', 'schedule_list',
+  'weather_forecast', 'maps_search_places', 'maps_compute_routes', 'maps_search_along_route', 'maps_resolve', 'maps_environment', 'skills_read', 'schedule_list',
 ]);
 
 // memory_reflect's own deadline exceeds the longest script, so scripts cannot call it.
