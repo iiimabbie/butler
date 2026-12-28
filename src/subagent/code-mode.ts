@@ -8,7 +8,7 @@ export const readOnlyTools: ReadonlySet<string> = new Set([
   'history_list', 'history_get', 'history_search', 'journal_transcript_by_date',
   'discord_read',
   'google_accounts_list', 'google_gmail_search', 'google_gmail_read', 'google_calendar_list_events',
-  'google_tasks_read', 'google_drive_search', 'google_drive_read',
+  'google_tasks_read', 'google_drive_search', 'google_drive_read', 'google_docs_read', 'google_sheets_read',
   'agent_reach', 'local_read', 'local_search', 'web_search', 'web_fetch', 'web_extract', 'web_usage',
   'weather_forecast', 'skills_read', 'schedule_list',
 ]);

@@ -13,8 +13,9 @@ import type { WebToolRuntime } from '../tools/web-tools.js';
 import { createWeatherToolRuntime, type WeatherToolRuntime } from '../tools/weather-tools.js';
 import { startUi } from '../ui.js';
 import { GoogleAuth } from '../tools/google-auth.js';
-import { GoogleClient } from '../tools/google-client.js';
+import { GoogleClient, type GoogleApprovalHandler } from '../tools/google-client.js';
 import { createGoogleToolRuntime, type GoogleToolRuntime } from '../tools/google-tools.js';
+import { GoogleApprovalBridge } from './google-approval.js';
 import { LocalToolRuntime } from '../tools/local-tools.js';
 import { ProgressRenderer } from '../agent/progress.js';
 import { Scheduler, type ScheduledTaskRequest } from '../scheduler.js';
@@ -79,14 +80,16 @@ class DiscordHandler {
   private readonly memoryCoordinator?: MemoryCoordinator;
   private readonly setPresence?: DiscordToolContext['setPresence'];
   private readonly readPresence?: DiscordToolContext['readPresence'];
+  private readonly googleApproval?: (channelId: string, request: Parameters<GoogleApprovalHandler>[0]) => ReturnType<GoogleApprovalHandler>;
   private readonly subagentCoordinator: SubagentCoordinator;
   private stopping = false;
-  constructor(private readonly store: Store, private readonly getRuntime: () => RuntimeBundle, private readonly restart: ((channelId: string) => Promise<boolean>) | undefined, private readonly googleTools: GoogleToolRuntime | undefined, private readonly localTools: LocalToolRuntime, private readonly weatherTools: WeatherToolRuntime, options: { outputChannel: (id: string) => Promise<OutputChannel | undefined>; readOpeningMessage: (channelId: string) => Promise<SessionOpeningContext | undefined>; memoryCoordinator?: MemoryCoordinator; setPresence?: DiscordToolContext['setPresence']; readPresence?: DiscordToolContext['readPresence'] }) {
+  constructor(private readonly store: Store, private readonly getRuntime: () => RuntimeBundle, private readonly restart: ((channelId: string) => Promise<boolean>) | undefined, private readonly googleTools: GoogleToolRuntime | undefined, private readonly localTools: LocalToolRuntime, private readonly weatherTools: WeatherToolRuntime, options: { outputChannel: (id: string) => Promise<OutputChannel | undefined>; readOpeningMessage: (channelId: string) => Promise<SessionOpeningContext | undefined>; memoryCoordinator?: MemoryCoordinator; setPresence?: DiscordToolContext['setPresence']; readPresence?: DiscordToolContext['readPresence']; googleApproval?: (channelId: string, request: Parameters<GoogleApprovalHandler>[0]) => ReturnType<GoogleApprovalHandler> }) {
     this.outputChannel = options.outputChannel;
     this.readOpeningMessage = options.readOpeningMessage;
     this.memoryCoordinator = options.memoryCoordinator;
     this.setPresence = options.setPresence;
     this.readPresence = options.readPresence;
+    this.googleApproval = options.googleApproval;
     this.subagentCoordinator = new SubagentCoordinator(this.store, {
       onEvent: event => this.handleSubagentEvent(event),
       onIdle: () => this.startQueuedDeploy(),
@@ -573,7 +576,9 @@ class DiscordHandler {
         hindsight: runtime.hindsightFor?.(channelId),
         memoryWriteAllowed: () => this.store.memoryWriteAllowed(channelId),
         discordTools,
-        googleTools: this.googleTools, localTools: this.localTools, webTools: runtime.webTools, weatherTools: this.weatherTools,
+        googleTools: this.googleTools,
+        googleApproval: this.googleApproval ? request => this.googleApproval!(outputChannelId, request) : undefined,
+        localTools: this.localTools, webTools: runtime.webTools, weatherTools: this.weatherTools,
         skillsTools: createSkillsToolRuntime(workspacePath),
         scheduleTools: createScheduleToolRuntime({ store: this.store, creatorId: job.requesterId ?? config.ownerId, defaultTimezone: runtime.settings.schedule?.timezone ?? DEFAULT_SCHEDULE_TIMEZONE, isOutputChannelAllowed: async id => Boolean(await this.outputChannel(id)) }),
         imageTools: runtime.settings.image ? createImageToolRuntime({ config: { ...runtime.settings.image, model: this.store.effectiveChannelImageModel(channelId) ?? runtime.settings.image.model }, attachmentDir: config.attachmentDir, attachmentFiles }) : undefined,
@@ -1147,6 +1152,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   } : undefined;
   const googleAuth = new GoogleAuth({ client: settings.google });
   const googleTools = settings.google ? createGoogleToolRuntime(new GoogleClient(googleAuth), config.attachmentDir) : undefined;
+  const googleApproval = new GoogleApprovalBridge(client, () => getRuntime().discord.ownerId);
   const localTools = new LocalToolRuntime();
   const weatherTools = createWeatherToolRuntime();
   // Re-identifying resets presence to the login value, so the stored status is applied on every shardReady.
@@ -1161,6 +1167,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   client.on('shardReady', applyPresence);
   const handler = new DiscordHandler(store, getRuntime, requestRestart, googleTools, localTools, weatherTools, {
     memoryCoordinator,
+    googleApproval: (channelId, request) => googleApproval.requestApproval(channelId, request),
     setPresence: input => { const presence = store.setDiscordPresence(input); applyPresence(); return presence; },
     readPresence: async (channelId, userId) => {
       const channel = await client.channels.fetch(channelId);
@@ -1281,6 +1288,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   client.on('interactionCreate', interaction => {
     if (interaction.isAutocomplete()) { const runtime = getRuntime(); void handleAutocomplete(runtime.discord, interaction, runtime.settings.image).catch(error => logWarn('Discord autocomplete handler failed', error)); }
     else if (interaction.isChatInputCommand()) void handleInteraction(handler, interaction).catch(error => logError('Discord interaction handler failed', error));
+    else if (interaction.isButton()) void googleApproval.handleButton(interaction).catch(error => logError('Discord Google approval button failed', error));
   });
   client.on('error', error => logError('Discord client error', error));
 
@@ -1296,6 +1304,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
       try { await closeNotifications?.(); } catch (error) { logError('Notification listener shutdown failed', error); }
       closeNotifications = undefined;
       try { await mailWatcher?.close(); } catch (error) { logError('Mail watcher shutdown failed', error); }
+      googleApproval.close();
       try { await handler.close(); } catch (error) { logError('Local runtime shutdown failed', error); }
       process.removeListener('SIGINT', onSignal);
       process.removeListener('SIGTERM', onSignal);

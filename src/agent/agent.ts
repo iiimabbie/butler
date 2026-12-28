@@ -5,6 +5,7 @@ import { IncompleteTurnRecovery, MAX_REASONING_ONLY_CONTINUATIONS, unfinishedDel
 import type { Store } from '../store.js';
 import type { DiscordToolRuntime } from '../discord/discord-tools.js';
 import type { GoogleToolRuntime } from '../tools/google-tools.js';
+import type { GoogleApprovalHandler } from '../tools/google-client.js';
 import type { LocalToolRuntime } from '../tools/local-tools.js';
 import type { WebToolRuntime } from '../tools/web-tools.js';
 import type { WeatherToolRuntime } from '../tools/weather-tools.js';
@@ -43,6 +44,7 @@ export interface AgentConfig {
   memoryWriteAllowed?: () => boolean;
   discordTools?: DiscordToolRuntime;
   googleTools?: GoogleToolRuntime;
+  googleApproval?: GoogleApprovalHandler;
   localTools?: LocalToolRuntime;
   webTools?: WebToolRuntime;
   weatherTools?: WeatherToolRuntime;

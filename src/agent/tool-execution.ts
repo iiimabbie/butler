@@ -148,7 +148,7 @@ export async function executeCall(store: Store, session: string, call: FunctionC
       if (call.name === 'discord_attach_to_reply') config.discordTools.context.attachmentToolCallIds?.push(id);
     } else if (call.name.startsWith('google_')) {
       if (!googleRuntime) throw new ToolUsageError('Google tools are unavailable until Google is connected');
-      result = await googleRuntime.execute(call.name, runtimeArgs);
+      result = await googleRuntime.execute(call.name, runtimeArgs, { onApproval: config.googleApproval, signal: config.signal });
     } else if (call.name.startsWith('skills_')) {
       if (!config.skillsTools) throw new ToolUsageError('Skills tools are unavailable in this entry point');
       result = await config.skillsTools.execute(call.name, runtimeArgs);
