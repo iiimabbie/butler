@@ -7,13 +7,15 @@ import { projectPath } from '../paths.js';
 
 const MAIL = 'https://mail.google.com/';
 const GMAIL_MODIFY = 'https://www.googleapis.com/auth/gmail.modify';
-// Connection only requires the base scopes; optional Gmail scopes are checked by their consumers.
+const DOCS = 'https://www.googleapis.com/auth/documents';
+const SHEETS = 'https://www.googleapis.com/auth/spreadsheets';
+// Connection only requires the base scopes; optional scopes are checked by their consumers.
 const BASE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.compose',
   'https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/tasks',
   'https://www.googleapis.com/auth/drive.readonly', 'https://www.googleapis.com/auth/drive.file',
 ];
-const GOOGLE_SCOPES = [...BASE_SCOPES, GMAIL_MODIFY, MAIL];
+const GOOGLE_SCOPES = [...BASE_SCOPES, GMAIL_MODIFY, MAIL, DOCS, SHEETS];
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const TOKEN_PATH = projectPath('.data/google/tokens.json');
 

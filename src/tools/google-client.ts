@@ -1,8 +1,28 @@
 import { GoogleAuthError, type GoogleAuth } from './google-auth.js';
+import { callMcpTool, McpHttpError, type McpApprovalDecision, type McpApprovalRequest } from './mcp-http.js';
 import { ToolUsageError } from './tool-errors.js';
-import { readJsonResponse, readResponseBytes, ResponseSizeLimitError } from '../response-body.js';
 
 export const GOOGLE_FILE_LIMIT = 10 * 1024 * 1024;
+const MCP_TIMEOUT_MS = 30_000;
+
+export type GoogleMcpService = 'gmail' | 'calendar' | 'drive' | 'tasks' | 'docs' | 'sheets';
+
+const SERVICE_URLS: Record<GoogleMcpService, string> = {
+  gmail: 'https://gmailmcp.googleapis.com/mcp/v1',
+  calendar: 'https://calendarmcp.googleapis.com/mcp/v1',
+  drive: 'https://drivemcp.googleapis.com/mcp/v1',
+  tasks: 'https://tasksmcp.googleapis.com/mcp/v1',
+  docs: 'https://docsmcp.googleapis.com/mcp/v1',
+  sheets: 'https://sheetsmcp.googleapis.com/mcp/v1',
+};
+
+export type GoogleApprovalRequest = McpApprovalRequest & {
+  service: GoogleMcpService;
+  account: string;
+};
+
+export type GoogleApprovalHandler = (request: GoogleApprovalRequest) => Promise<McpApprovalDecision>;
+
 export class GoogleClient {
   constructor(private readonly auth: GoogleAuth) {}
   async available(): Promise<boolean> { return await this.auth.status() === 'connected'; }
@@ -14,52 +34,45 @@ export class GoogleClient {
   }
   async requireModify(account: string) { return this.auth.requireModify(account); }
 
-  async request(path: string, options: {
-    account?: string;
-    method?: string;
-    query?: Record<string, string | number | boolean | undefined>;
-    body?: unknown;
-    upload?: { bytes: Buffer; contentType: string };
-    raw?: boolean;
-  } = {}): Promise<any> {
-    if (!/^\/(gmail\/v1\/|calendar\/v3\/|tasks\/v1\/|drive\/v3\/|upload\/drive\/v3\/)/.test(path) || path.includes('..') || path.includes('\\') || path.includes('?') || path.includes('#')) throw new Error('Invalid Google API path');
+  async call(
+    service: GoogleMcpService,
+    toolName: string,
+    toolArgs: Record<string, unknown>,
+    options: {
+      account?: string;
+      onApproval?: GoogleApprovalHandler;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<any> {
     if (!await this.available()) throw new Error('Google tools are unavailable until Google is connected');
     const account = await this.account(options.account);
-    const url = new URL(path, 'https://www.googleapis.com');
-    for (const [k, v] of Object.entries(options.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
     let token: string;
     try { token = await this.auth.accessToken(account); }
     catch (error) { if (error instanceof GoogleAuthError) throw new ToolUsageError(error.message); throw error; }
-    const headers: Record<string, string> = { authorization: `Bearer ${token}` };
-    let body: BodyInit | undefined;
-    if (options.upload) { headers['content-type'] = options.upload.contentType; body = new Uint8Array(options.upload.bytes); }
-    else if (options.body !== undefined) { headers['content-type'] = 'application/json'; body = JSON.stringify(options.body); }
-    let response: Response;
-    try { response = await fetch(url, { method: options.method ?? 'GET', headers, body, redirect: 'error', signal: AbortSignal.timeout(30_000) }); }
-    catch { throw new Error('Google API connection failed; outcome is unknown and was not retried'); }
-    if (!response.ok) {
-      if (response.status === 401) {
+    try {
+      return await callMcpTool({
+        url: SERVICE_URLS[service],
+        headers: {
+          authorization: `Bearer ${token}`,
+          'accept-language': 'zh-TW, zh;q=0.9, en;q=0.8',
+        },
+        toolName,
+        toolArgs,
+        timeoutMs: MCP_TIMEOUT_MS,
+        maxBytes: GOOGLE_FILE_LIMIT,
+        label: `Google ${service} MCP`,
+        signal: options.signal,
+        enableElicitation: true,
+        onApproval: options.onApproval
+          ? request => options.onApproval!({ ...request, service, account })
+          : undefined,
+      });
+    } catch (error) {
+      if (error instanceof McpHttpError && error.status === 401) {
         await this.auth.markReauthorizationRequired(account);
         throw new Error('Google token rejected; reconnect Google. The request was not retried.');
       }
-      throw new Error(`Google API request failed (HTTP ${response.status}); request was not retried`);
+      throw error;
     }
-    if (response.status === 204) return {};
-    if (options.raw) {
-      try { return { content_type: response.headers.get('content-type') ?? 'application/octet-stream', bytes: await readLimited(response) }; }
-      catch (error) { throw new Error(error instanceof Error && error.message === 'Google file exceeds the 10 MiB read limit' ? error.message : 'Google file read failed; no complete result was returned'); }
-    }
-    const value: unknown = await readJsonResponse(response, GOOGLE_FILE_LIMIT).catch(() => null);
-    if (value === null || typeof value !== 'object') throw new Error('Google API returned invalid JSON; request was not retried');
-    return value;
-  }
-}
-
-async function readLimited(response: Response): Promise<Buffer> {
-  if (Number(response.headers.get('content-length')) > GOOGLE_FILE_LIMIT) { await response.body?.cancel(); throw new Error('Google file exceeds the 10 MiB read limit'); }
-  try { return await readResponseBytes(response, GOOGLE_FILE_LIMIT); }
-  catch (error) {
-    if (error instanceof ResponseSizeLimitError) throw new Error('Google file exceeds the 10 MiB read limit');
-    throw error;
   }
 }
