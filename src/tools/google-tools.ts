@@ -54,15 +54,12 @@ const schemas: Record<string, { description: string; properties: Record<string, 
   google_accounts_list: { description: 'List Google accounts, default status, connection status, gmail.modify and gmail.settings.basic permissions.', properties: {}, required: [] },
   gmail_trash: { description: 'Move messages to Trash, not permanent deletion. Gmail automatically permanently deletes them after 30 days. Omit account to use the default; use google_accounts_list to list accounts.', properties: { message_ids: messageIds, account }, required: ['message_ids'] },
   gmail_untrash: { description: 'Restore messages from Trash. Omit account to use the default; use google_accounts_list to list accounts.', properties: { message_ids: messageIds, account }, required: ['message_ids'] },
-  gmail_update_labels: { description: 'Add or remove Gmail labels on up to 1000 messages in one batch. Omit account to use the default; use google_accounts_list to list accounts.', properties: { message_ids: { ...messageIds, maxItems: 1000 }, add_label_ids: labelIds, remove_label_ids: labelIds, account }, required: ['message_ids'] },
+  gmail_update_labels: { description: 'Add or remove Gmail labels on up to 100 messages (e.g. remove INBOX to archive). Omit account to use the default; use google_accounts_list to list accounts.', properties: { message_ids: messageIds, add_label_ids: labelIds, remove_label_ids: labelIds, account }, required: ['message_ids'] },
   gmail_list_labels: { description: 'List Gmail system and user labels. Omit account to use the default; use google_accounts_list to list accounts.', properties: { account }, required: [] },
   gmail_list_filters: { description: 'List Gmail filters. Omit account to use the default; use google_accounts_list to list accounts.', properties: { page_size: count(50, 20), page_token: anyString, account }, required: [] },
   gmail_create_label: { description: 'Create a Gmail label. Omit account to use the default; use google_accounts_list to list accounts.', properties: { ...labelCreateFields, account }, required: ['display_name'] },
   gmail_update_label: { description: 'Update a Gmail label. Omit account to use the default; use google_accounts_list to list accounts.', properties: { label_id: str, ...labelUpdateFields, account }, required: ['label_id'] },
-  gmail_delete_label: { description: 'Delete a Gmail user label. Omit account to use the default; use google_accounts_list to list accounts.', properties: { label_id: str, account }, required: ['label_id'] },
   gmail_create_filter: { description: 'Create a Gmail filter. Omit account to use the default; use google_accounts_list to list accounts.', properties: { criteria: filterCriteriaSchema, filter_action: filterActionSchema, account }, required: ['criteria', 'filter_action'] },
-  gmail_update_filter: { description: 'Replace a Gmail filter with updated criteria and action. Omit account to use the default; use google_accounts_list to list accounts.', properties: { filter_id: str, criteria: filterCriteriaSchema, filter_action: filterActionSchema, account }, required: ['filter_id', 'criteria', 'filter_action'] },
-  gmail_delete_filter: { description: 'Delete a Gmail filter. Omit account to use the default; use google_accounts_list to list accounts.', properties: { filter_id: str, account }, required: ['filter_id'] },
   google_gmail_search: { description: 'Search Gmail threads and return message metadata. Omit account to use the default; use google_accounts_list to list accounts.', properties: { query: str, max_results: count(50, 10), page_token: anyString, account }, required: ['query'] },
   google_gmail_read: { description: 'Read a Gmail message (plain text when available) plus attachment metadata; attachments are not downloaded. Omit account to use the default; use google_accounts_list to list accounts.', properties: { message_id: str, account }, required: ['message_id'] },
   gmail_send: { description: 'Send an email to multiple recipients, automatically appending the account’s Gmail signature. account is required so sends never fall back to the default account; use google_accounts_list to list accounts.', properties: { to: recipients, cc: recipients, bcc: recipients, subject: anyString, body: anyString, account, reply_to_message_id: replyToMessageId }, required: ['account', 'to', 'subject', 'body'] },
@@ -92,7 +89,7 @@ const schemas: Record<string, { description: string; properties: Record<string, 
 const googleGroups: Record<string, Record<string, string>> = {
   google_gmail_manage: { send: 'gmail_send', create_draft: 'gmail_draft', trash: 'gmail_trash', untrash: 'gmail_untrash', update_labels: 'gmail_update_labels' },
   google_gmail_settings_read: { labels: 'gmail_list_labels', filters: 'gmail_list_filters' },
-  google_gmail_settings_manage: { create_label: 'gmail_create_label', update_label: 'gmail_update_label', delete_label: 'gmail_delete_label', create_filter: 'gmail_create_filter', update_filter: 'gmail_update_filter', delete_filter: 'gmail_delete_filter' },
+  google_gmail_settings_manage: { create_label: 'gmail_create_label', update_label: 'gmail_update_label', create_filter: 'gmail_create_filter' },
   google_calendar_manage: { create: 'calendar_create', update: 'calendar_update', delete: 'calendar_delete' },
   google_tasks_read: { lists: 'tasks_lists', list: 'tasks_list' },
   google_tasks_manage: { create: 'tasks_create', update: 'tasks_update', complete: 'tasks_complete', delete: 'tasks_delete' },
@@ -101,9 +98,9 @@ const googleGroups: Record<string, Record<string, string>> = {
 };
 
 const googleGroupDescriptions: Record<string, string> = {
-  google_gmail_manage: `Manage Gmail messages.\nsend — Send an email to multiple recipients, automatically appending the account’s Gmail signature; required account, to, subject, body; optional cc, bcc, reply_to_message_id.\ncreate_draft — Create an unsent email draft for multiple recipients, automatically appending the account’s Gmail signature; required account, to, subject, body; optional cc, bcc, reply_to_message_id.\nFor replies, subject is usually Re: followed by the original subject.\ntrash — Move up to 100 messages to Trash, not permanent deletion; Gmail permanently deletes them after 30 days; required message_ids; optional account (defaults to default account).\nuntrash — Restore up to 100 messages from Trash; required message_ids; optional account (defaults to default account).\nupdate_labels — Add or remove labels on up to 1000 messages in one batch (e.g. remove INBOX to archive, remove UNREAD to mark read, or add custom label IDs); required message_ids; at least one of add_label_ids or remove_label_ids; optional account.`,
+  google_gmail_manage: `Manage Gmail messages.\nsend — Send an email to multiple recipients, automatically appending the account’s Gmail signature; required account, to, subject, body; optional cc, bcc, reply_to_message_id.\ncreate_draft — Create an unsent email draft for multiple recipients, automatically appending the account’s Gmail signature; required account, to, subject, body; optional cc, bcc, reply_to_message_id.\nFor replies, subject is usually Re: followed by the original subject.\ntrash — Move up to 100 messages to Trash, not permanent deletion; Gmail permanently deletes them after 30 days; required message_ids; optional account (defaults to default account).\nuntrash — Restore up to 100 messages from Trash; required message_ids; optional account (defaults to default account).\nupdate_labels — Add or remove labels on up to 100 messages (e.g. remove INBOX to archive, remove UNREAD to mark read, or add custom label IDs); required message_ids; at least one of add_label_ids or remove_label_ids; optional account.`,
   google_gmail_settings_read: `Read Gmail labels and filters.\nlabels — List system and user labels; optional account.\nfilters — List Gmail filters; optional page_size, page_token, account.`,
-  google_gmail_settings_manage: `Manage Gmail labels and filters.\ncreate_label — Create a label; required display_name; optional auto_create_parent_labels, color_preset, message_list_visibility (SHOW|HIDE), label_list_visibility (LABEL_SHOW|LABEL_SHOW_IF_UNREAD|LABEL_HIDE), account.\nupdate_label — Update a label; required label_id and at least one field to update; optional account.\ndelete_label — Delete a user label; required label_id; optional account.\ncreate_filter — Create a filter; required criteria and filter_action; optional account.\nupdate_filter — Replace an existing filter by creating the new one first and deleting the old one; required filter_id, criteria, filter_action; optional account.\ndelete_filter — Delete a filter; required filter_id; optional account.`,
+  google_gmail_settings_manage: `Manage Gmail labels and filters.\ncreate_label — Create a label; required display_name; optional auto_create_parent_labels, color_preset, message_list_visibility (SHOW|HIDE), label_list_visibility (LABEL_SHOW|LABEL_SHOW_IF_UNREAD|LABEL_HIDE), account.\nupdate_label — Update a label; required label_id and at least one field to update; optional account.\ncreate_filter — Create a filter; required criteria and filter_action; optional account.`,
   google_calendar_manage: `Create, update or delete calendar events.\ncreate — Create an event; required summary, start, end; all_day uses YYYY-MM-DD with exclusive end, timed values need RFC3339 offsets; optional recurrence as RFC 5545 lines (e.g. RRULE:FREQ=YEARLY), timed recurring events also need time_zone (IANA); defaults to primary calendar.\nupdate — Update supplied event fields only; required event_id; omit all_day to preserve type, setting it requires start and end; defaults to primary calendar.\ndelete — Delete an event; required event_id; defaults to primary calendar.`,
   google_tasks_read: `Read Google Tasks lists and tasks.\nlists — List task lists, not their tasks; returns names and IDs.\nlist — List tasks; defaults to @default and excludes completed tasks; optional task_list_id, show_completed, max_results, page_token.`,
   google_tasks_manage: `Manage Google Tasks.\ncreate — Create a task; required title; optional notes and task_list_id (list IDs come from google_tasks_read action=lists); defaults to @default.\nupdate — Update supplied task fields; required task_id; optional title and notes (empty notes clears notes).\ncomplete — Mark a task completed; required task_id.\ndelete — Delete a task; required task_id.`,
@@ -189,17 +186,24 @@ async function execute(
   }
 
   if (n === 'gmail_update_labels') {
-    const ids = a.message_ids as string[];
     const add = a.add_label_ids as string[] | undefined;
     const remove = a.remove_label_ids as string[] | undefined;
     if (!add && !remove) throw new ToolUsageError('At least one of add_label_ids or remove_label_ids must be supplied');
     await c.requireModify(gmailAccount!);
-    await c.gmailRest('POST', 'messages/batchModify', {
-      account: gmailAccount,
-      body: { ids, ...(add ? { addLabelIds: add } : {}), ...(remove ? { removeLabelIds: remove } : {}) },
-      signal: context?.signal,
-    });
-    return { ok: true, count: ids.length };
+    const results: { id: string; ok: boolean; error?: string }[] = [];
+    for (const id of a.message_ids as string[]) {
+      try {
+        await c.call('gmail', 'update_message_labels', {
+          messageId: id,
+          ...(add ? { addLabelIds: add } : {}),
+          ...(remove ? { removeLabelIds: remove } : {}),
+        }, callOpts(gmailAccount));
+        results.push({ id, ok: true });
+      } catch (error) {
+        results.push({ id, ok: false, error: error instanceof Error ? error.message : 'Google MCP request failed' });
+      }
+    }
+    return { results };
   }
 
   if (n === 'gmail_list_labels') {
@@ -237,37 +241,10 @@ async function execute(
     return c.call('gmail', create ? 'create_label' : 'update_label', params, callOpts(gmailAccount));
   }
 
-  if (n === 'gmail_delete_label') {
-    await c.requireModify(gmailAccount!);
-    const labelId = s('label_id');
-    await c.gmailRest('DELETE', `labels/${encodeURIComponent(labelId)}`, { account: gmailAccount, signal: context?.signal });
-    return { ok: true, deleted_label_id: labelId };
-  }
-
-  if (n === 'gmail_create_filter' || n === 'gmail_update_filter') {
+  if (n === 'gmail_create_filter') {
     await c.requireSettingsBasic(gmailAccount!);
     const { criteria, action } = buildFilterParams(a.criteria, a.filter_action);
-    const created = await c.call('gmail', 'create_filter', { criteria, action }, callOpts(gmailAccount));
-    if (n === 'gmail_create_filter') return created;
-    const filterId = s('filter_id');
-    try {
-      await c.gmailRest('DELETE', `settings/filters/${encodeURIComponent(filterId)}`, { account: gmailAccount, signal: context?.signal });
-    } catch (error) {
-      const newId = isRecord(created) && typeof created.id === 'string'
-        ? created.id
-        : isRecord(created) && isRecord(created.filter) && typeof created.filter.id === 'string'
-          ? created.filter.id
-          : 'unknown';
-      throw new Error(`Created new filter ${newId}, but failed to delete old filter ${filterId}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    return { replaced_filter_id: filterId, filter: created };
-  }
-
-  if (n === 'gmail_delete_filter') {
-    await c.requireSettingsBasic(gmailAccount!);
-    const filterId = s('filter_id');
-    await c.gmailRest('DELETE', `settings/filters/${encodeURIComponent(filterId)}`, { account: gmailAccount, signal: context?.signal });
-    return { ok: true, deleted_filter_id: filterId };
+    return c.call('gmail', 'create_filter', { criteria, action }, callOpts(gmailAccount));
   }
 
   if (n === 'google_gmail_search') {
