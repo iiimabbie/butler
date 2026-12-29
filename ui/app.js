@@ -32,7 +32,7 @@ async function loadGoogleStatus() {
     list.replaceChildren();
     for (const account of accounts) {
       const row = element('div');
-      row.append(element('span', `${account.email} — ${account.status === 'connected' ? '已連線' : '需要重新授權'}${account.default ? '（預設）' : ''}；gmail.modify：${account.gmail_modify ? '已授權' : '未授權'} `));
+      row.append(element('span', `${account.email} — ${account.status === 'connected' ? '已連線' : '需要重新授權'}${account.default ? '（預設）' : ''}；gmail.modify：${account.gmail_modify ? '已授權' : '未授權'}；gmail.settings.basic：${account.gmail_settings_basic ? '已授權' : '未授權'} `));
       if (!account.default) { const button = element('button', '設為預設'); button.type = 'button'; button.onclick = () => void manageGoogleAccount('default', account.email); row.append(button); }
       const remove = element('button', '移除帳號'); remove.type = 'button'; remove.onclick = () => void manageGoogleAccount('remove', account.email); row.append(remove);
       list.append(row);

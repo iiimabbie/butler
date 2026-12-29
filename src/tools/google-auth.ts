@@ -7,6 +7,7 @@ import { projectPath } from '../paths.js';
 
 const MAIL = 'https://mail.google.com/';
 const GMAIL_MODIFY = 'https://www.googleapis.com/auth/gmail.modify';
+const GMAIL_SETTINGS_BASIC = 'https://www.googleapis.com/auth/gmail.settings.basic';
 const DOCS = 'https://www.googleapis.com/auth/documents';
 const SHEETS = 'https://www.googleapis.com/auth/spreadsheets';
 // Connection only requires the base scopes; optional scopes are checked by their consumers.
@@ -15,7 +16,7 @@ const BASE_SCOPES = [
   'https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/tasks',
   'https://www.googleapis.com/auth/drive.readonly', 'https://www.googleapis.com/auth/drive.file',
 ];
-const GOOGLE_SCOPES = [...BASE_SCOPES, GMAIL_MODIFY, MAIL, DOCS, SHEETS];
+const GOOGLE_SCOPES = [...BASE_SCOPES, GMAIL_MODIFY, GMAIL_SETTINGS_BASIC, MAIL, DOCS, SHEETS];
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const TOKEN_PATH = projectPath('.data/google/tokens.json');
 
@@ -43,14 +44,18 @@ export class GoogleAuth {
 
   async accounts() {
     const store = await this.readStore();
-    return Object.entries(store.accounts).map(([email, token]) => ({ email, default: email === store.default_account, status: unusable(token) ? 'reauthorization_required' as const : 'connected' as const, gmail_modify: hasScope(token, GMAIL_MODIFY), mail: hasScope(token, MAIL) }));
+    return Object.entries(store.accounts).map(([email, token]) => ({ email, default: email === store.default_account, status: unusable(token) ? 'reauthorization_required' as const : 'connected' as const, gmail_modify: hasScope(token, GMAIL_MODIFY), gmail_settings_basic: hasScope(token, GMAIL_SETTINGS_BASIC), mail: hasScope(token, MAIL) }));
   }
 
   async resolveAccount(account?: string): Promise<string> { return pick(await this.readStore(), account); }
 
-  async requireModify(account: string): Promise<void> {
+  async requireModify(account: string): Promise<void> { return this.requireScope(account, GMAIL_MODIFY, 'gmail.modify'); }
+
+  async requireSettingsBasic(account: string): Promise<void> { return this.requireScope(account, GMAIL_SETTINGS_BASIC, 'gmail.settings.basic'); }
+
+  private async requireScope(account: string, scope: string, label: string): Promise<void> {
     const token = (await this.readStore()).accounts[account];
-    if (!token || !hasScope(token, GMAIL_MODIFY)) throw new GoogleAuthError('此帳號尚未授權 gmail.modify，請在 UI 重新授權該帳號');
+    if (!token || !hasScope(token, scope)) throw new GoogleAuthError(`此帳號尚未授權 ${label}，請在 UI 重新授權該帳號`);
   }
 
   async setDefault(account: string): Promise<void> {

@@ -33,6 +33,7 @@ export class GoogleClient {
     catch (error) { if (error instanceof GoogleAuthError) throw new ToolUsageError(error.message); throw error; }
   }
   async requireModify(account: string) { return this.auth.requireModify(account); }
+  async requireSettingsBasic(account: string) { return this.auth.requireSettingsBasic(account); }
 
   async call(
     service: GoogleMcpService,
