@@ -1,4 +1,5 @@
 import { readJsonResponse, readResponseBytes, ResponseSizeLimitError } from '../response-body.js';
+import { ApprovalCancelledError } from './tool-errors.js';
 import { isRecord } from './tool-schema.js';
 
 const MCP_PROTOCOL_VERSION = '2026-07-28';
@@ -56,6 +57,7 @@ export async function callMcpTool(options: McpToolCallOptions): Promise<unknown>
 
   let requestState: string | undefined;
   let inputResponses: Record<string, unknown> | undefined;
+  let lastDecisionDenied = false;
 
   for (let round = 0; round <= MAX_ELICITATION_ROUNDS; round++) {
     const params: Record<string, unknown> = {
@@ -68,7 +70,7 @@ export async function callMcpTool(options: McpToolCallOptions): Promise<unknown>
     const rpc = await sendRpc(options, round + 1, params);
     const result = rpc.result;
     if (result.resultType !== 'input_required') {
-      return unwrapToolResult(result, options.label);
+      return unwrapToolResult(result, options.label, lastDecisionDenied);
     }
     if (round === MAX_ELICITATION_ROUNDS) {
       throw new Error(`${options.label}: approval loop did not complete`);
@@ -84,6 +86,7 @@ export async function callMcpTool(options: McpToolCallOptions): Promise<unknown>
       choices: elicitation.choices,
       signal: options.signal,
     });
+    lastDecisionDenied = decision.action !== 'accept' || decision.choice === 'DENY_ONCE';
     requestState = elicitation.requestState;
     inputResponses = decision.action === 'accept'
       ? { approval_choice: { action: 'accept', content: { approval_choice: decision.choice } } }
@@ -207,10 +210,11 @@ function parseApprovalRequest(
   return { requestState, message, title, choices };
 }
 
-function unwrapToolResult(result: Record<string, unknown>, label: string): unknown {
+function unwrapToolResult(result: Record<string, unknown>, label: string, userDeclined = false): unknown {
   const text = extractContentText(result.content);
   if (result.isError === true) {
-    throw new Error(`${label}: ${text || 'tool call failed'}`);
+    const message = `${label}: ${text || 'tool call failed'}`;
+    throw userDeclined ? new ApprovalCancelledError(message) : new Error(message);
   }
   if (result.structuredContent !== undefined) return result.structuredContent;
   if (!text) return result;

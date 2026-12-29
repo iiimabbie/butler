@@ -40,6 +40,14 @@ export class DiscordQuietRejection extends Error {
   }
 }
 
+/** An interactive approval prompt timed out, was declined, or was cancelled; not an operational error. */
+export class ApprovalCancelledError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApprovalCancelledError';
+  }
+}
+
 /** Safe, classified pool failure; the caller owns the single aggregated notification. */
 export class WebPoolError extends Error {
   constructor(reason: string, readonly notify: boolean) {

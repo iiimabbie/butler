@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type ButtonInteraction, type Client, type Message } from 'discord.js';
 import type { GoogleApprovalRequest } from '../tools/google-client.js';
 import type { McpApprovalDecision } from '../tools/mcp-http.js';
+import { ApprovalCancelledError } from '../tools/tool-errors.js';
 
 const APPROVAL_PREFIX = 'gmcp:';
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;
@@ -25,7 +26,7 @@ export class GoogleApprovalBridge {
   ) {}
 
   async requestApproval(channelId: string, request: GoogleApprovalRequest): Promise<McpApprovalDecision> {
-    if (request.signal?.aborted) throw new Error('Google 確認請求已中止');
+    if (request.signal?.aborted) throw new ApprovalCancelledError('Google 確認請求已中止');
     const channel = await this.client.channels.fetch(channelId);
     if (!channel?.isTextBased() || !('send' in channel) || typeof channel.send !== 'function') {
       throw new Error('無法在目前頻道送出 Google 確認按鈕');
@@ -40,13 +41,13 @@ export class GoogleApprovalBridge {
         resolve,
         reject,
         timer: setTimeout(() => {
-          this.finish(id, () => reject(new Error('Google 確認按鈕已逾時（5 分鐘未點選），操作未執行。')));
+          this.finish(id, () => reject(new ApprovalCancelledError('Google 確認按鈕已逾時（5 分鐘未點選），操作未執行。')));
         }, APPROVAL_TIMEOUT_MS),
       };
       entry.timer.unref();
       if (request.signal) {
         const onAbort = () => {
-          this.finish(id, () => reject(new Error('Google 確認請求已中止')));
+          this.finish(id, () => reject(new ApprovalCancelledError('Google 確認請求已中止')));
         };
         request.signal.addEventListener('abort', onAbort, { once: true });
         entry.cleanupAbort = () => request.signal?.removeEventListener('abort', onAbort);
@@ -98,7 +99,7 @@ export class GoogleApprovalBridge {
   close(): void {
     for (const id of [...this.pending.keys()]) {
       const entry = this.pending.get(id);
-      if (entry) this.finish(id, () => entry.reject(new Error('Google 確認因服務重啟而取消')));
+      if (entry) this.finish(id, () => entry.reject(new ApprovalCancelledError('Google 確認因服務重啟而取消')));
     }
   }
 
