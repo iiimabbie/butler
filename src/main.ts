@@ -20,7 +20,7 @@ try {
     if (process.argv.length > 2) throw new Error('Butler service accepts no product commands');
     const store = new Store(databasePath, { fixedChannels: configuredFixedChannels(config), timezone: config.schedule?.timezone ?? DEFAULT_SCHEDULE_TIMEZONE });
     let current: RuntimeBundle;
-    const buildBundle = (candidate: ButlerConfig): RuntimeBundle => ({ settings: candidate, discord: readDiscordConfig(candidate), webTools: createWebToolRuntime({ ...candidate.web, reserveRequest: (provider, limit) => store.reserveWebRequest(provider, limit) }), hindsightFor: candidate.memory ? (channelId: string | undefined) => { const bankId = channelId ? store.channelMemoryBank(channelId) : undefined; return new Hindsight(bankId ? { ...candidate.memory!, bankId } : candidate.memory!); } : undefined });
+    const buildBundle = (candidate: ButlerConfig): RuntimeBundle => ({ settings: candidate, discord: readDiscordConfig(candidate), webTools: createWebToolRuntime({ ...candidate.web, reserveRequest: (provider, limit) => store.reserveWebRequest(provider, limit), dailyUsage: date => store.webUsageForDate(date) }), hindsightFor: candidate.memory ? (channelId: string | undefined) => { const bankId = channelId ? store.channelMemoryBank(channelId) : undefined; return new Hindsight(bankId ? { ...candidate.memory!, bankId } : candidate.memory!); } : undefined });
     current = buildBundle(config);
     const closeSettingsWatch = store.watchFileSettings((error, file) => logWarn('File-backed settings reload rejected; retaining last valid snapshot', error, { file }));
     const getRuntime = () => current;

@@ -763,6 +763,11 @@ export class Store implements SchedulerStore {
     return true;
   }
 
+  webUsageForDate(date = new Date().toISOString().slice(0, 10)): Record<string, number> {
+    const rows = this.db.prepare('SELECT provider, requests FROM web_usage WHERE date=?').all(date) as { provider: string; requests: number }[];
+    return Object.fromEntries(rows.map(row => [row.provider, row.requests]));
+  }
+
   memoryWriteAllowed(channelId: string | undefined): boolean {
     if (!channelId) return false;
     const policy = this.effectiveChannelPolicy(channelId);
