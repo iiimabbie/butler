@@ -133,6 +133,9 @@ export async function executeCall(store: Store, session: string, call: FunctionC
     } else if (call.name.startsWith('weather_')) {
       if (!config.weatherTools) throw new ToolUsageError('Weather tools are unavailable in this entry point');
       result = await config.weatherTools.execute(call.name, runtimeArgs);
+    } else if (call.name.startsWith('maps_')) {
+      if (!config.mapsTools) throw new ToolUsageError('Google Maps tools are unavailable until maps.apiKey is configured');
+      result = await config.mapsTools.execute(call.name, runtimeArgs);
     } else if (call.name.startsWith('web_')) {
       if (!config.webTools) throw new ToolUsageError('Web tools are unavailable in this entry point');
       result = await config.webTools.execute(call.name, runtimeArgs);

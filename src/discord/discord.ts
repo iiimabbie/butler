@@ -11,6 +11,7 @@ import { requireSetting, type ButlerConfig } from '../config.js';
 import { attachmentsPath, workspacePath } from '../paths.js';
 import type { WebToolRuntime } from '../tools/web-tools.js';
 import { createWeatherToolRuntime, type WeatherToolRuntime } from '../tools/weather-tools.js';
+import { createMapsToolRuntime } from '../tools/maps-tools.js';
 import { startUi } from '../ui.js';
 import { GoogleAuth } from '../tools/google-auth.js';
 import { GoogleClient, type GoogleApprovalHandler } from '../tools/google-client.js';
@@ -579,6 +580,7 @@ class DiscordHandler {
         googleTools: this.googleTools,
         googleApproval: this.googleApproval ? request => this.googleApproval!(outputChannelId, request) : undefined,
         localTools: this.localTools, webTools: runtime.webTools, weatherTools: this.weatherTools,
+        mapsTools: runtime.settings.maps ? createMapsToolRuntime(runtime.settings.maps) : undefined,
         skillsTools: createSkillsToolRuntime(workspacePath),
         scheduleTools: createScheduleToolRuntime({ store: this.store, creatorId: job.requesterId ?? config.ownerId, defaultTimezone: runtime.settings.schedule?.timezone ?? DEFAULT_SCHEDULE_TIMEZONE, isOutputChannelAllowed: async id => Boolean(await this.outputChannel(id)) }),
         imageTools: runtime.settings.image ? createImageToolRuntime({ config: { ...runtime.settings.image, model: this.store.effectiveChannelImageModel(channelId) ?? runtime.settings.image.model }, attachmentDir: config.attachmentDir, attachmentFiles }) : undefined,
