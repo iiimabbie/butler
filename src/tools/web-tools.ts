@@ -24,7 +24,7 @@ const technical = new Set<Kind>([...transient, 'auth','quota','endpoint']);
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const number = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 
-export function createWebToolRuntime(config: WebConfig & { reserveRequest: (provider: Provider, limit: number) => boolean }): WebToolRuntime {
+export function createWebToolRuntime(config: WebConfig & { reserveRequest: (provider: Provider, limit: number) => boolean; dailyUsage: (date?: string) => Record<string, number> }): WebToolRuntime {
   const fetcher = fetch;
   const tavilyKey = config.tavily?.enabled === true ? config.tavily.apiKey?.trim() : undefined;
   const fireKey = config.firecrawl?.enabled === true ? config.firecrawl.apiKey?.trim() : undefined;
@@ -47,9 +47,62 @@ export function createWebToolRuntime(config: WebConfig & { reserveRequest: (prov
   };
   const tavily = (signal?: AbortSignal, transport = fetcher, onUsage?: (credits: number) => void) => createTavilyToolRuntime({ baseUrl: config.tavily?.baseUrl, apiKey: tavilyKey, fetcher: transport, signal, onUsage });
   return {
-    definitions: webDefinitions.filter(tool => tool.name === 'web_search' || tool.name === 'web_fetch' ? Boolean(tavilyKey || fireKey || anyKey) : Boolean(tavilyKey)),
+    definitions: webDefinitions.filter(tool => tool.name === 'web_extract' ? Boolean(tavilyKey) : Boolean(tavilyKey || fireKey || anyKey)),
     async execute(name, args) {
       const prepared = prepareWebRequest(name, args); // Invalid arguments stop before DNS, budget or providers.
+      if (name === 'web_usage') {
+        const signal = AbortSignal.timeout(35_000);
+        const date = new Date().toISOString().slice(0, 10);
+        const localCounts = config.dailyUsage(date);
+        const now = Date.now();
+        const opHealth = (provider: Provider, op: Operation) => {
+          const entry = healthFor(provider, op);
+          if (entry.disabled) return { status: `disabled:${entry.disabled}` };
+          if (entry.until > now) return { status: 'cooldown', until: new Date(entry.until).toISOString(), failures: entry.failures };
+          return { status: 'ok', ...(entry.failures ? { failures: entry.failures } : {}) };
+        };
+        const daily = (provider: Provider) => {
+          const used = localCounts[provider] ?? 0;
+          const limit = providerConfig(provider)?.dailyRequestLimit ?? 0;
+          return { used, limit, remaining: Math.max(0, limit - used) };
+        };
+        const [tavilyUpstream, firecrawlUpstream] = await Promise.all([
+          tavilyKey
+            ? withWebSignal(tavily(signal).execute('web_usage', prepared), signal).catch(error => ({ error: redact(error instanceof Error ? error.message : 'Tavily usage request failed') }))
+            : Promise.resolve(undefined),
+          fireKey
+            ? firecrawlUsage(providerBase('firecrawl'), fireKey, fetcher, signal).catch(error => ({ error: redact(error instanceof Error ? error.message : 'Firecrawl usage request failed') }))
+            : Promise.resolve(undefined),
+        ]);
+        const result = {
+          date_utc: date,
+          pool: {
+            search_order: config.pool?.searchOrder ?? ['tavily', 'anysearch', 'firecrawl'],
+            fetch_order: config.pool?.fetchOrder ?? ['tavily', 'anysearch', 'firecrawl'],
+          },
+          providers: {
+            tavily: {
+              configured: Boolean(tavilyKey),
+              daily: daily('tavily'),
+              health: { search: opHealth('tavily', 'search'), fetch: opHealth('tavily', 'fetch') },
+              ...(tavilyUpstream !== undefined ? { upstream: tavilyUpstream } : {}),
+            },
+            firecrawl: {
+              configured: Boolean(fireKey),
+              daily: daily('firecrawl'),
+              health: { search: opHealth('firecrawl', 'search'), fetch: opHealth('firecrawl', 'fetch') },
+              ...(firecrawlUpstream !== undefined ? { upstream: firecrawlUpstream } : {}),
+            },
+            anysearch: {
+              configured: Boolean(anyKey),
+              daily: daily('anysearch'),
+              health: { search: opHealth('anysearch', 'search'), fetch: opHealth('anysearch', 'fetch') },
+              ...(anyKey ? { upstream: { supported: false } } : {}),
+            },
+          },
+        };
+        return boundPoolOutput(redactObject(result, redact));
+      }
       const pooled = name === 'web_search' || name === 'web_fetch' || (name === 'web_extract' && (prepared.body!.urls as string[]).length === 1 && !args.query && (args.extract_depth ?? 'basic') === 'basic' && (args.format ?? 'markdown') === 'markdown');
       const operation: Operation = name === 'web_search' ? 'search' : 'fetch';
       const totalMs = operation === 'search' ? config.pool?.searchTimeoutMs ?? 30_000 : config.pool?.fetchTimeoutMs ?? 45_000;
@@ -62,12 +115,10 @@ export function createWebToolRuntime(config: WebConfig & { reserveRequest: (prov
       }
       if (!pooled) {
         if (!tavilyKey) throw new ToolUsageError('This web operation requires enabled Tavily configuration');
-        // Batch extraction, query chunks, advanced/text extraction and usage retain their Tavily contract.
+        // Batch extraction, query chunks and advanced/text extraction retain their Tavily contract.
         signal.throwIfAborted();
-        if (name !== 'web_usage') {
-          if (healthFor('tavily', 'fetch').disabled) throw new WebPoolError('Tavily is disabled after a credential/account failure', false);
-          try { reserve('tavily'); } catch { throw new WebPoolError('Tavily daily request budget', false); }
-        }
+        if (healthFor('tavily', 'fetch').disabled) throw new WebPoolError('Tavily is disabled after a credential/account failure', false);
+        try { reserve('tavily'); } catch { throw new WebPoolError('Tavily daily request budget', false); }
         const result = await withWebSignal(tavily(signal).execute(name, prepared), signal);
         return record(result) ? boundPoolOutput(redactObject(result, redact)) : result;
       }
@@ -225,6 +276,28 @@ async function firecrawl(operation: Operation, body: Record<string, unknown>, ba
   if (typeof page.markdown !== 'string') throw new ProviderError('parse');
   const item = { url: (body.urls as string[])[0], content: page.markdown, truncated: Boolean(page.warning), ...(typeof metadata.url === 'string' ? { final_url: metadata.url } : {}), ...(typeof metadata.statusCode === 'number' ? { source_status: metadata.statusCode } : {}), ...(typeof metadata.contentType === 'string' ? { source_content_type: metadata.contentType } : {}) };
   return { result: item, actualCredits };
+}
+async function firecrawlUsage(base: string, key: string, transport: typeof fetch, signal: AbortSignal): Promise<Record<string, unknown>> {
+  let response: Response;
+  try {
+    response = await withWebSignal(transport(`${base.replace(/\/+$/, '')}/team/credit-usage`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${key}` },
+      signal,
+      redirect: 'error',
+    }), signal);
+  } catch {
+    throw new Error(`Firecrawl usage: ${signal.aborted ? 'request timed out' : 'request failed'}`);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`Firecrawl usage: HTTP ${response.status}`);
+  }
+  let data: unknown;
+  try { data = await withWebSignal(readJsonResponse(response, 5 * 1024 * 1024, signal), signal); }
+  catch { throw new Error(`Firecrawl usage: ${signal.aborted ? 'request timed out' : 'invalid or unreadable response'}`); }
+  if (!record(data) || data.success !== true || !record(data.data)) throw new Error('Firecrawl usage: invalid response');
+  return data.data;
 }
 function domainAllowed(value: string, body: Record<string, unknown>): boolean {
   let host: string;
