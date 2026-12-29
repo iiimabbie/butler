@@ -106,6 +106,13 @@ async function sendRpc(
       headers: {
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
+        ...(options.enableElicitation
+          ? {
+              'mcp-protocol-version': MCP_PROTOCOL_VERSION,
+              'mcp-method': 'tools/call',
+              'mcp-name': options.toolName,
+            }
+          : {}),
         ...options.headers,
       },
       body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params }),

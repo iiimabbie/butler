@@ -52,7 +52,10 @@ export class GoogleClient {
     try {
       return await callMcpTool({
         url: SERVICE_URLS[service],
-        headers: { authorization: `Bearer ${token}` },
+        headers: {
+          authorization: `Bearer ${token}`,
+          'accept-language': 'zh-TW, zh;q=0.9, en;q=0.8',
+        },
         toolName,
         toolArgs,
         timeoutMs: MCP_TIMEOUT_MS,
