@@ -8,6 +8,7 @@ import type { GoogleToolRuntime } from '../tools/google-tools.js';
 import type { LocalToolRuntime } from '../tools/local-tools.js';
 import type { WebToolRuntime } from '../tools/web-tools.js';
 import type { WeatherToolRuntime } from '../tools/weather-tools.js';
+import type { MapsToolRuntime } from '../tools/maps-tools.js';
 import type { SkillsToolRuntime } from '../tools/skills.js';
 import type { ScheduleToolRuntime } from '../tools/schedule-tools.js';
 import type { ImageToolRuntime } from '../tools/image-tools.js';
@@ -46,6 +47,7 @@ export interface AgentConfig {
   localTools?: LocalToolRuntime;
   webTools?: WebToolRuntime;
   weatherTools?: WeatherToolRuntime;
+  mapsTools?: MapsToolRuntime;
   skillsTools?: SkillsToolRuntime;
   scheduleTools?: ScheduleToolRuntime;
   imageTools?: ImageToolRuntime;

@@ -73,6 +73,11 @@ google:
   clientId: YOUR_GOOGLE_OAUTH_CLIENT_ID
   clientSecret: YOUR_GOOGLE_OAUTH_CLIENT_SECRET
 
+# Optional Google Maps Experience agent tools (MCP). Hot-reloadable.
+# maps:
+#   apiKey: YOUR_GOOGLE_MAPS_API_KEY
+#   timeoutMs: 20000
+
 # Optional speech transcription for incoming audio attachments.
 transcription:
   provider: groq
