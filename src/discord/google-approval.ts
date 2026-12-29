@@ -9,7 +9,6 @@ const MAX_MESSAGE_CHARS = 1900;
 
 type PendingApproval = {
   choices: GoogleApprovalRequest['choices'];
-  baseContent: string;
   timer: ReturnType<typeof setTimeout>;
   message?: Message;
   cleanupAbort?: () => void;
@@ -32,37 +31,36 @@ export class GoogleApprovalBridge {
       throw new Error('無法在目前頻道送出 Google 確認按鈕');
     }
     const id = randomBytes(8).toString('hex');
-    const baseContent = formatPrompt(request);
+    const content = formatPrompt(request);
     const rows = buildButtonRows(id, request.choices);
 
     return await new Promise<McpApprovalDecision>((resolve, reject) => {
       const entry: PendingApproval = {
         choices: request.choices,
-        baseContent,
         resolve,
         reject,
         timer: setTimeout(() => {
-          this.finish(id, '已逾時取消', () => reject(new Error('Google 確認按鈕已逾時（5 分鐘未點選），操作未執行。')));
+          this.finish(id, () => reject(new Error('Google 確認按鈕已逾時（5 分鐘未點選），操作未執行。')));
         }, APPROVAL_TIMEOUT_MS),
       };
       entry.timer.unref();
       if (request.signal) {
         const onAbort = () => {
-          this.finish(id, '已中止', () => reject(new Error('Google 確認請求已中止')));
+          this.finish(id, () => reject(new Error('Google 確認請求已中止')));
         };
         request.signal.addEventListener('abort', onAbort, { once: true });
         entry.cleanupAbort = () => request.signal?.removeEventListener('abort', onAbort);
       }
       this.pending.set(id, entry);
       void channel.send({
-        content: baseContent,
+        content,
         components: rows,
         flags: MessageFlags.SuppressEmbeds,
         allowedMentions: { parse: [] },
       }).then(
         sent => {
           if (this.pending.has(id)) entry.message = sent;
-          else void sent.edit({ components: [] }).catch(() => undefined);
+          else void sent.delete().catch(() => undefined);
         },
         error => {
           this.clear(id);
@@ -88,9 +86,9 @@ export class GoogleApprovalBridge {
       return true;
     }
     this.clear(id!);
-    const updated = truncate(`${entry.baseContent}\n\n已選擇：${choice.label}`, MAX_MESSAGE_CHARS);
     try {
-      await interaction.update({ content: updated, components: [] });
+      await interaction.deferUpdate().catch(() => undefined);
+      await interaction.message.delete().catch(() => undefined);
     } finally {
       entry.resolve({ action: 'accept', choice: choice.value });
     }
@@ -100,7 +98,7 @@ export class GoogleApprovalBridge {
   close(): void {
     for (const id of [...this.pending.keys()]) {
       const entry = this.pending.get(id);
-      if (entry) this.finish(id, '服務重啟已取消', () => entry.reject(new Error('Google 確認因服務重啟而取消')));
+      if (entry) this.finish(id, () => entry.reject(new Error('Google 確認因服務重啟而取消')));
     }
   }
 
@@ -113,13 +111,10 @@ export class GoogleApprovalBridge {
     return entry;
   }
 
-  private finish(id: string, status: string, settle: () => void): void {
+  private finish(id: string, settle: () => void): void {
     const entry = this.clear(id);
     if (!entry) return;
-    if (entry.message) {
-      const updated = truncate(`${entry.baseContent}\n\n（${status}）`, MAX_MESSAGE_CHARS);
-      void entry.message.edit({ content: updated, components: [] }).catch(() => undefined);
-    }
+    if (entry.message) void entry.message.delete().catch(() => undefined);
     settle();
   }
 }
