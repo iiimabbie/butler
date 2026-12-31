@@ -88,6 +88,7 @@ export class Store implements SchedulerStore {
     if (options.fixedChannels) this.fixedChannels = new Map(options.fixedChannels.map(channel => [channel.id, channel.model]));
     this.settings = new FileBackedSettings(options.settingsDirectory ?? join(directory, 'config'), options.timezone);
     this.db.exec(`
+      PRAGMA busy_timeout=5000;
       PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, last_model_request_at TEXT);
       CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL, author_id TEXT, author_name TEXT, is_bot INTEGER, webhook_id TEXT, source_kind TEXT, channel_id TEXT, discord_message_id TEXT, event_time TEXT, reply_to_message_id TEXT, reply_to_channel_id TEXT, forwarded_message_json TEXT, preparation TEXT NOT NULL CHECK(preparation IN ('preparing','ready')), memory_status TEXT CHECK(memory_status IN ('pending','suppressed','completed')), memory_error TEXT);

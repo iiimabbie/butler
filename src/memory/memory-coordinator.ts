@@ -96,7 +96,13 @@ export class MemoryCoordinator {
   private schedule(delay?: number): void {
     if (this.closed || !this.started) return;
     this.clearTimer();
-    const wait = delay ?? this.nextDelay();
+    let wait: number | undefined;
+    try {
+      wait = delay ?? this.nextDelay();
+    } catch (error) {
+      logError('Memory coordinator schedule failed', error);
+      wait = 1_000;
+    }
     if (wait === undefined) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
