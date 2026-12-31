@@ -24,7 +24,7 @@
 | **附件** | 原檔保存，圖片與檔案以原生輸入送給模型，音訊用 Groq Whisper 轉文字 |
 | **Google** | Gmail、日曆、Tasks、Drive，多帳號 OAuth |
 
-| **網路** | Tavily／AnySearch／Firecrawl 搜尋與擷取，Open-Meteo 天氣，Agent Reach 社群平台唯讀查詢 |
+| **網路** | Tavily／AnySearch／Firecrawl 搜尋與擷取，Open-Meteo 天氣 |
 | **主機** | 讀寫檔案、shell、背景程序；`code_execute` 在 QuickJS 沙箱裡串接唯讀工具 |
 | **排程** | cron 與一次性提醒，結果送到任何頻道 |
 | **子代理** | 把長工作交給 Codex CLI worker，完成後回到原頻道 |
@@ -133,4 +133,4 @@ services/              hindsight、alloy 的 Docker 設定
 - [維運小抄：啟停、部署與看 log](docs/operations.md)
 - [Hindsight 服務](services/hindsight/README.md)
 - [Hindsight 記憶清空小抄](docs/hindsight-memory-reset.md)
-- [Agent Reach 唯讀工具](docs/agent-reach-tool.md)
+

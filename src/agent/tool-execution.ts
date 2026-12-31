@@ -1,4 +1,4 @@
-import { executeAgentReach } from '../tools/agent-reach-tools.js';
+
 import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { codeExecuteDefinition, executeCode } from '../subagent/code-mode.js';
@@ -139,9 +139,6 @@ export async function executeCall(store: Store, session: string, call: FunctionC
     } else if (call.name.startsWith('web_')) {
       if (!config.webTools) throw new ToolUsageError('Web tools are unavailable in this entry point');
       result = await config.webTools.execute(call.name, runtimeArgs);
-    } else if (call.name === 'agent_reach') {
-      if (!config.localTools) throw new ToolUsageError('Agent Reach is unavailable in this entry point');
-      result = await executeAgentReach(runtimeArgs);
     } else if (call.name.startsWith('local_') || call.name === 'butler_deploy') {
       if (!config.localTools) throw new ToolUsageError('Local tools are unavailable in this entry point');
       result = await config.localTools.execute(call.name, runtimeArgs, { channelId: config.discordContext?.channelId ?? (config.subagentEvent ? config.discordTools?.context.channelId : undefined), queueInput });
@@ -245,7 +242,7 @@ function asOutput(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : { value };
 }
 
-/** Tools such as Agent Reach return `error: null` on success; only a non-null error marks a failure. */
+/** Some tools return `error: null` on success; only a non-null error marks a failure. */
 export function hasToolError(output: unknown): output is Record<string, unknown> & { error: unknown } {
   return isRecord(output) && output.error !== undefined && output.error !== null;
 }
