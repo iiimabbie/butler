@@ -70,10 +70,12 @@ const schemas: Record<string, { description: string; properties: Record<string, 
   calendar_delete: { description: 'Delete a calendar event. Defaults to the primary calendar.', properties: { event_id: str, calendar_id: str }, required: ['event_id'] },
   tasks_lists: { description: "List the authenticated user's Google Tasks task lists (the lists themselves, not the tasks inside a list). Returns each list's name and ID.", properties: { max_results: count(100, 20) }, required: [] },
   tasks_list: { description: 'List tasks; defaults to @default and excludes completed tasks.', properties: { task_list_id: str, show_completed: { type: 'boolean', default: false }, max_results: count(100, 20), page_token: anyString }, required: [] },
-  tasks_create: { description: 'Create a task in task_list_id (list IDs come from tasks_lists); defaults to @default.', properties: { title: str, notes: anyString, task_list_id: { ...str, description: 'Task list ID for create only (list IDs come from google_tasks_read action=lists); defaults to @default. Omit for update, complete and delete.' } }, required: ['title'] },
+  tasks_create: { description: 'Create a task in task_list_id (list IDs come from tasks_lists); defaults to @default.', properties: { title: str, notes: anyString, task_list_id: { ...str, description: 'Task list ID for create (optional, defaults to @default) and update_list (required). List IDs come from google_tasks_read action=lists. Omit for update, complete, delete and create_list.' } }, required: ['title'] },
   tasks_update: { description: 'Update supplied task fields; empty notes clears notes.', properties: { task_id: str, title: str, notes: anyString }, required: ['task_id'] },
   tasks_complete: { description: 'Mark a task completed.', properties: { task_id: str }, required: ['task_id'] },
   tasks_delete: { description: 'Delete a task.', properties: { task_id: str }, required: ['task_id'] },
+  tasks_create_list: { description: 'Create a new Google Tasks task list.', properties: { title: str }, required: ['title'] },
+  tasks_update_list: { description: 'Rename an existing Google Tasks task list.', properties: { task_list_id: { ...str, description: 'Task list ID for create (optional, defaults to @default) and update_list (required). List IDs come from google_tasks_read action=lists. Omit for update, complete, delete and create_list.' }, title: str }, required: ['task_list_id', 'title'] },
   google_drive_search: { description: 'Search Drive by filename substring, excluding trash.', properties: { query: str, max_results: count(100, 10), page_token: anyString }, required: ['query'] },
   google_drive_read: { description: 'Read a Drive file as text (Docs, Sheets, Slides, and text files).', properties: { file_id: str }, required: ['file_id'] },
   google_drive_upload: { description: 'Create a new Drive file; never overwrite. Provide content or file_path, not both. file_path must be inside the configured attachment directory; relative paths use that directory.', properties: { name: str, content: anyString, file_path: str, mime_type: str, folder_id: str }, required: ['name'] },
@@ -92,7 +94,7 @@ const googleGroups: Record<string, Record<string, string>> = {
   google_gmail_settings_manage: { create_label: 'gmail_create_label', update_label: 'gmail_update_label', create_filter: 'gmail_create_filter' },
   google_calendar_manage: { create: 'calendar_create', update: 'calendar_update', delete: 'calendar_delete' },
   google_tasks_read: { lists: 'tasks_lists', list: 'tasks_list' },
-  google_tasks_manage: { create: 'tasks_create', update: 'tasks_update', complete: 'tasks_complete', delete: 'tasks_delete' },
+  google_tasks_manage: { create: 'tasks_create', update: 'tasks_update', complete: 'tasks_complete', delete: 'tasks_delete', create_list: 'tasks_create_list', update_list: 'tasks_update_list' },
   google_sheets_read: { spreadsheet: 'sheets_spreadsheet', values: 'sheets_values' },
   google_sheets_manage: { update: 'sheets_update', append: 'sheets_append', clear: 'sheets_clear' },
 };
@@ -103,7 +105,7 @@ const googleGroupDescriptions: Record<string, string> = {
   google_gmail_settings_manage: `Manage Gmail labels and filters.\ncreate_label — Create a label; required display_name; optional auto_create_parent_labels, color_preset, message_list_visibility (SHOW|HIDE), label_list_visibility (LABEL_SHOW|LABEL_SHOW_IF_UNREAD|LABEL_HIDE), account.\nupdate_label — Update a label; required label_id and at least one field to update; optional account.\ncreate_filter — Create a filter; required criteria and filter_action; optional account.`,
   google_calendar_manage: `Create, update or delete calendar events.\ncreate — Create an event; required summary, start, end; all_day uses YYYY-MM-DD with exclusive end, timed values need RFC3339 offsets; optional recurrence as RFC 5545 lines (e.g. RRULE:FREQ=YEARLY), timed recurring events also need time_zone (IANA); defaults to primary calendar.\nupdate — Update supplied event fields only; required event_id; omit all_day to preserve type, setting it requires start and end; defaults to primary calendar.\ndelete — Delete an event; required event_id; defaults to primary calendar.`,
   google_tasks_read: `Read Google Tasks lists and tasks.\nlists — List task lists, not their tasks; returns names and IDs.\nlist — List tasks; defaults to @default and excludes completed tasks; optional task_list_id, show_completed, max_results, page_token.`,
-  google_tasks_manage: `Manage Google Tasks.\ncreate — Create a task; required title; optional notes and task_list_id (list IDs come from google_tasks_read action=lists); defaults to @default.\nupdate — Update supplied task fields; required task_id; optional title and notes (empty notes clears notes).\ncomplete — Mark a task completed; required task_id.\ndelete — Delete a task; required task_id.`,
+  google_tasks_manage: `Manage Google Tasks and task lists.\ncreate — Create a task; required title; optional notes and task_list_id (list IDs come from google_tasks_read action=lists); defaults to @default.\nupdate — Update supplied task fields; required task_id; optional title and notes (empty notes clears notes).\ncomplete — Mark a task completed; required task_id.\ndelete — Delete a task; required task_id.\ncreate_list — Create a new task list; required title.\nupdate_list — Rename an existing task list; required task_list_id and title.`,
   google_sheets_read: `Read Google Sheets metadata or cell values.\nspreadsheet — Get spreadsheet title, sheets and optional grid data; required spreadsheet_id; optional ranges, include_grid_data, include_comments.\nvalues — Read cell values in an A1 range; required spreadsheet_id, range.`,
   google_sheets_manage: `Modify Google Sheets cell values.\nupdate — Overwrite values in an A1 range; required spreadsheet_id, range, values.\nappend — Append rows after a table in an A1 range; required spreadsheet_id, range, values.\nclear — Clear cell values in one or more A1 ranges; required spreadsheet_id, ranges.`,
 };
@@ -412,6 +414,14 @@ async function execute(
 
   if (n === 'tasks_delete') {
     return c.call('tasks', 'delete_task', { taskId: s('task_id') }, callOpts());
+  }
+
+  if (n === 'tasks_create_list') {
+    return c.call('tasks', 'create_task_list', { title: s('title') }, callOpts());
+  }
+
+  if (n === 'tasks_update_list') {
+    return c.call('tasks', 'update_task_list', { taskListId: s('task_list_id'), title: s('title') }, callOpts());
   }
 
   if (n === 'google_drive_search') {
