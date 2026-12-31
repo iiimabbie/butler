@@ -1,3 +1,4 @@
+import { decodeHTML } from 'entities';
 import { readJsonResponse, readResponseBytes, ResponseSizeLimitError } from '../response-body.js';
 import { ApprovalCancelledError, ApprovalPendingError } from './tool-errors.js';
 import { isRecord } from './tool-schema.js';
@@ -212,14 +213,13 @@ function parseApprovalRequest(
   if (!requestState || !values.length) {
     throw new Error(`${label}: server requested approval for ${toolName} with an unrecognized form`);
   }
-  const message = typeof params?.message === 'string' ? params.message.trim() : '';
-  const title = typeof field?.title === 'string' && field.title.trim()
-    ? field.title.trim()
-    : `Allow Butler to run ${toolName}?`;
-  const choices: McpApprovalChoice[] = values.map((value, index) => ({
-    value,
-    label: typeof names[index] === 'string' && (names[index] as string).trim() ? (names[index] as string).trim() : value,
-  }));
+  const message = typeof params?.message === 'string' ? decodeHTML(params.message).trim() : '';
+  const rawTitle = typeof field?.title === 'string' ? decodeHTML(field.title).trim() : '';
+  const title = rawTitle || `Allow Butler to run ${toolName}?`;
+  const choices: McpApprovalChoice[] = values.map((value, index) => {
+    const rawLabel = typeof names[index] === 'string' ? decodeHTML(names[index] as string).trim() : '';
+    return { value, label: rawLabel || value };
+  });
   return { requestState, message, title, choices };
 }
 
