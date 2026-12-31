@@ -1,20 +1,45 @@
 import { randomBytes } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type ButtonInteraction, type Client, type Message } from 'discord.js';
 import type { GoogleApprovalRequest } from '../tools/google-client.js';
-import type { McpApprovalDecision } from '../tools/mcp-http.js';
-import { ApprovalCancelledError } from '../tools/tool-errors.js';
+import type { McpApprovalChoice } from '../tools/mcp-http.js';
+import { ApprovalCancelledError, ApprovalPendingError, errorMessage } from '../tools/tool-errors.js';
 
 const APPROVAL_PREFIX = 'gmcp:';
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 const MAX_MESSAGE_CHARS = 1900;
 
+export type GoogleApprovalOrigin = {
+  channelId: string;
+  outputChannelId: string;
+  sessionId: string;
+  requesterId?: string;
+  entryKind: 'normal' | 'scheduled' | 'notification';
+  model?: string;
+};
+
+export type GoogleApprovalResultEvent = GoogleApprovalOrigin & {
+  approvalId: string;
+  service: GoogleApprovalRequest['service'];
+  account: string;
+  tool: string;
+  description?: string;
+  status: 'completed' | 'declined' | 'failed' | 'timed_out';
+  choiceLabel?: string;
+  choiceValue?: string;
+  result?: unknown;
+  error?: string;
+};
+
 type PendingApproval = {
+  origin: GoogleApprovalOrigin;
+  service: GoogleApprovalRequest['service'];
+  account: string;
+  tool: string;
+  description?: string;
   choices: GoogleApprovalRequest['choices'];
+  resume: GoogleApprovalRequest['resume'];
   timer: ReturnType<typeof setTimeout>;
   message?: Message;
-  cleanupAbort?: () => void;
-  resolve: (decision: McpApprovalDecision) => void;
-  reject: (error: Error) => void;
 };
 
 export class GoogleApprovalBridge {
@@ -23,11 +48,11 @@ export class GoogleApprovalBridge {
   constructor(
     private readonly client: Client,
     private readonly getOwnerId: () => string,
+    private readonly onResolved?: (event: GoogleApprovalResultEvent) => void,
   ) {}
 
-  async requestApproval(channelId: string, request: GoogleApprovalRequest): Promise<McpApprovalDecision> {
-    if (request.signal?.aborted) throw new ApprovalCancelledError('Google 確認請求已中止');
-    const channel = await this.client.channels.fetch(channelId);
+  async requestApproval(origin: GoogleApprovalOrigin, request: GoogleApprovalRequest): Promise<string> {
+    const channel = await this.client.channels.fetch(origin.outputChannelId);
     if (!channel?.isTextBased() || !('send' in channel) || typeof channel.send !== 'function') {
       throw new Error('無法在目前頻道送出 Google 確認按鈕');
     }
@@ -35,40 +60,39 @@ export class GoogleApprovalBridge {
     const content = formatPrompt(request);
     const rows = buildButtonRows(id, request.choices);
 
-    return await new Promise<McpApprovalDecision>((resolve, reject) => {
-      const entry: PendingApproval = {
-        choices: request.choices,
-        resolve,
-        reject,
-        timer: setTimeout(() => {
-          this.finish(id, () => reject(new ApprovalCancelledError('Google 確認按鈕已逾時（5 分鐘未點選），操作未執行。')));
-        }, APPROVAL_TIMEOUT_MS),
-      };
-      entry.timer.unref();
-      if (request.signal) {
-        const onAbort = () => {
-          this.finish(id, () => reject(new ApprovalCancelledError('Google 確認請求已中止')));
-        };
-        request.signal.addEventListener('abort', onAbort, { once: true });
-        entry.cleanupAbort = () => request.signal?.removeEventListener('abort', onAbort);
-      }
-      this.pending.set(id, entry);
-      void channel.send({
+    const entry: PendingApproval = {
+      origin,
+      service: request.service,
+      account: request.account,
+      tool: request.tool,
+      description: request.description,
+      choices: request.choices,
+      resume: request.resume,
+      timer: setTimeout(() => {
+        const expired = this.clear(id);
+        if (!expired) return;
+        if (expired.message) void expired.message.delete().catch(() => undefined);
+        this.emitResolved(id, expired, { status: 'timed_out' });
+      }, APPROVAL_TIMEOUT_MS),
+    };
+    entry.timer.unref();
+    this.pending.set(id, entry);
+
+    try {
+      const sent = await channel.send({
         content,
         components: rows,
         flags: MessageFlags.SuppressEmbeds,
         allowedMentions: { parse: [] },
-      }).then(
-        sent => {
-          if (this.pending.has(id)) entry.message = sent;
-          else void sent.delete().catch(() => undefined);
-        },
-        error => {
-          this.clear(id);
-          reject(error instanceof Error ? error : new Error('無法送出 Google 確認訊息'));
-        },
-      );
-    });
+      });
+      if (this.pending.has(id)) entry.message = sent;
+      else void sent.delete().catch(() => undefined);
+    } catch (error) {
+      this.clear(id);
+      throw error instanceof Error ? error : new Error('無法送出 Google 確認訊息');
+    }
+
+    return id;
   }
 
   async handleButton(interaction: ButtonInteraction): Promise<boolean> {
@@ -91,16 +115,61 @@ export class GoogleApprovalBridge {
       await interaction.deferUpdate().catch(() => undefined);
       await interaction.message.delete().catch(() => undefined);
     } finally {
-      entry.resolve({ action: 'accept', choice: choice.value });
+      void this.resumeApproval(id!, entry, choice);
     }
     return true;
   }
 
   close(): void {
     for (const id of [...this.pending.keys()]) {
-      const entry = this.pending.get(id);
-      if (entry) this.finish(id, () => entry.reject(new ApprovalCancelledError('Google 確認因服務重啟而取消')));
+      const entry = this.clear(id);
+      if (entry?.message) void entry.message.delete().catch(() => undefined);
     }
+  }
+
+  private async resumeApproval(id: string, entry: PendingApproval, choice: McpApprovalChoice): Promise<void> {
+    try {
+      const result = await entry.resume({ action: 'accept', choice: choice.value });
+      this.emitResolved(id, entry, {
+        status: 'completed',
+        choiceLabel: choice.label,
+        choiceValue: choice.value,
+        result,
+      });
+    } catch (error) {
+      if (error instanceof ApprovalPendingError) return;
+      if (error instanceof ApprovalCancelledError) {
+        this.emitResolved(id, entry, {
+          status: 'declined',
+          choiceLabel: choice.label,
+          choiceValue: choice.value,
+          error: error.message,
+        });
+        return;
+      }
+      this.emitResolved(id, entry, {
+        status: 'failed',
+        choiceLabel: choice.label,
+        choiceValue: choice.value,
+        error: errorMessage(error),
+      });
+    }
+  }
+
+  private emitResolved(
+    approvalId: string,
+    entry: PendingApproval,
+    outcome: Pick<GoogleApprovalResultEvent, 'status' | 'choiceLabel' | 'choiceValue' | 'result' | 'error'>,
+  ): void {
+    this.onResolved?.({
+      ...entry.origin,
+      approvalId,
+      service: entry.service,
+      account: entry.account,
+      tool: entry.tool,
+      ...(entry.description ? { description: entry.description } : {}),
+      ...outcome,
+    });
   }
 
   private clear(id: string): PendingApproval | undefined {
@@ -108,15 +177,7 @@ export class GoogleApprovalBridge {
     if (!entry) return undefined;
     this.pending.delete(id);
     clearTimeout(entry.timer);
-    entry.cleanupAbort?.();
     return entry;
-  }
-
-  private finish(id: string, settle: () => void): void {
-    const entry = this.clear(id);
-    if (!entry) return;
-    if (entry.message) void entry.message.delete().catch(() => undefined);
-    settle();
   }
 }
 
@@ -144,7 +205,8 @@ function buildButtonRows(id: string, choices: GoogleApprovalRequest['choices']):
 
 function formatPrompt(request: GoogleApprovalRequest): string {
   const header = `**Google ${request.service} 確認（${request.account}）**`;
-  const parts = [header, request.message, request.title].filter(Boolean);
+  const action = request.description ? `操作：${request.description}` : '';
+  const parts = [header, action, request.message, request.title].filter(Boolean);
   return truncate(parts.join('\n\n'), MAX_MESSAGE_CHARS);
 }
 

@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { readSafeFile } from '../safe-file.js';
 import { GoogleClient, GOOGLE_FILE_LIMIT, type GoogleApprovalHandler } from './google-client.js';
-import { ToolUsageError } from './tool-errors.js';
+import { ApprovalPendingError, ToolUsageError } from './tool-errors.js';
 import { isRecord, validateToolArgs } from './tool-schema.js';
 
 const str = { type: 'string', minLength: 1 };
@@ -122,6 +122,7 @@ export const googleDefinitions = [
 export type GoogleToolExecutionContext = {
   onApproval?: GoogleApprovalHandler;
   signal?: AbortSignal;
+  description?: string;
 };
 
 export type GoogleToolRuntime = {
@@ -134,17 +135,28 @@ export function createGoogleToolRuntime(client: GoogleClient, attachmentDir?: st
   return {
     definitions: googleDefinitions,
     available: () => client.available(),
-    execute: (name, args, context) => {
-      if (!Object.hasOwn(googleGroups, name)) {
-        if (groupedOperations.has(name)) throw new ToolUsageError('Unknown Google tool');
-        return execute(client, name, args, attachmentDir, context);
+    execute: async (name, args, context) => {
+      try {
+        if (!Object.hasOwn(googleGroups, name)) {
+          if (groupedOperations.has(name)) throw new ToolUsageError('Unknown Google tool');
+          return await execute(client, name, args, attachmentDir, context);
+        }
+        const actions = googleGroups[name]!;
+        if (typeof args.action !== 'string' || !Object.hasOwn(actions, args.action)) {
+          throw new ToolUsageError(`Unknown or missing action. Valid actions: ${Object.keys(actions).join(', ')}`);
+        }
+        const { action, ...operationArgs } = args;
+        return await execute(client, actions[action as string]!, operationArgs, attachmentDir, context);
+      } catch (error) {
+        if (error instanceof ApprovalPendingError) {
+          return {
+            status: 'pending_approval',
+            approval_id: error.approvalId,
+            message: '已送出 Discord 確認按鈕，等待主人點選（5 分鐘內有效）。結果會在點選或逾時後以背景通知回報；請勿重試或假設已執行。',
+          };
+        }
+        throw error;
       }
-      const actions = googleGroups[name]!;
-      if (typeof args.action !== 'string' || !Object.hasOwn(actions, args.action)) {
-        throw new ToolUsageError(`Unknown or missing action. Valid actions: ${Object.keys(actions).join(', ')}`);
-      }
-      const { action, ...operationArgs } = args;
-      return execute(client, actions[action as string]!, operationArgs, attachmentDir, context);
     },
   };
 }
@@ -165,6 +177,7 @@ async function execute(
     ...(account !== undefined ? { account } : {}),
     onApproval: context?.onApproval,
     signal: context?.signal,
+    ...(context?.description ? { description: context.description } : {}),
   });
 
   if (n === 'google_accounts_list') return { accounts: await c.accounts() };
@@ -173,13 +186,17 @@ async function execute(
   if (n === 'gmail_trash' || n === 'gmail_untrash') {
     await c.requireModify(gmailAccount!);
     const tool = n === 'gmail_trash' ? 'trash_message' : 'untrash_message';
-    const results: { id: string; ok: boolean; error?: string }[] = [];
+    const results: { id: string; ok: boolean; status?: 'pending_approval'; approval_id?: string; error?: string }[] = [];
     for (const id of a.message_ids as string[]) {
       try {
         await c.call('gmail', tool, { messageId: id }, callOpts(gmailAccount));
         results.push({ id, ok: true });
       } catch (error) {
-        results.push({ id, ok: false, error: error instanceof Error ? error.message : 'Google MCP request failed' });
+        if (error instanceof ApprovalPendingError) {
+          results.push({ id, ok: false, status: 'pending_approval', approval_id: error.approvalId });
+        } else {
+          results.push({ id, ok: false, error: error instanceof Error ? error.message : 'Google MCP request failed' });
+        }
       }
     }
     return { results };
@@ -190,7 +207,7 @@ async function execute(
     const remove = a.remove_label_ids as string[] | undefined;
     if (!add && !remove) throw new ToolUsageError('At least one of add_label_ids or remove_label_ids must be supplied');
     await c.requireModify(gmailAccount!);
-    const results: { id: string; ok: boolean; error?: string }[] = [];
+    const results: { id: string; ok: boolean; status?: 'pending_approval'; approval_id?: string; error?: string }[] = [];
     for (const id of a.message_ids as string[]) {
       try {
         await c.call('gmail', 'update_message_labels', {
@@ -200,7 +217,11 @@ async function execute(
         }, callOpts(gmailAccount));
         results.push({ id, ok: true });
       } catch (error) {
-        results.push({ id, ok: false, error: error instanceof Error ? error.message : 'Google MCP request failed' });
+        if (error instanceof ApprovalPendingError) {
+          results.push({ id, ok: false, status: 'pending_approval', approval_id: error.approvalId });
+        } else {
+          results.push({ id, ok: false, error: error instanceof Error ? error.message : 'Google MCP request failed' });
+        }
       }
     }
     return { results };

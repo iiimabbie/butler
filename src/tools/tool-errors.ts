@@ -48,6 +48,14 @@ export class ApprovalCancelledError extends Error {
   }
 }
 
+/** An interactive approval prompt was sent to Discord; the operation resumes asynchronously when the owner responds. */
+export class ApprovalPendingError extends Error {
+  constructor(readonly approvalId: string, message = `Approval pending (${approvalId})`) {
+    super(message);
+    this.name = 'ApprovalPendingError';
+  }
+}
+
 /** Safe, classified pool failure; the caller owns the single aggregated notification. */
 export class WebPoolError extends Error {
   constructor(reason: string, readonly notify: boolean) {

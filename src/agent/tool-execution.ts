@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { codeExecuteDefinition, executeCode } from '../subagent/code-mode.js';
 import { isRecord, validateToolArgs } from '../tools/tool-schema.js';
-import { ApprovalCancelledError, DiscordQuietRejection, errorMessage, ToolUsageError, WebFetchExtractionError, WebPoolError } from '../tools/tool-errors.js';
+import { DiscordQuietRejection, errorMessage, ToolUsageError, WebFetchExtractionError, WebPoolError } from '../tools/tool-errors.js';
 import type { Store, ToolRecord } from '../store.js';
 import type { GoogleToolRuntime } from '../tools/google-tools.js';
 import { formatRecall } from '../memory/hindsight.js';
@@ -151,7 +151,7 @@ export async function executeCall(store: Store, session: string, call: FunctionC
       if (call.name === 'discord_attach_to_reply') config.discordTools.context.attachmentToolCallIds?.push(id);
     } else if (call.name.startsWith('google_')) {
       if (!googleRuntime) throw new ToolUsageError('Google tools are unavailable until Google is connected');
-      result = await googleRuntime.execute(call.name, runtimeArgs, { onApproval: config.googleApproval, signal: config.signal });
+      result = await googleRuntime.execute(call.name, runtimeArgs, { onApproval: config.googleApproval, signal: config.signal, description: label || undefined });
     } else if (call.name.startsWith('skills_')) {
       if (!config.skillsTools) throw new ToolUsageError('Skills tools are unavailable in this entry point');
       result = await config.skillsTools.execute(call.name, runtimeArgs);
@@ -169,7 +169,6 @@ export async function executeCall(store: Store, session: string, call: FunctionC
     if ((error as { auditPersistenceFailure?: boolean })?.auditPersistenceFailure) throw error;
     if (config.signal?.aborted) throw error;
     if (error instanceof DiscordQuietRejection) logError(`Tool rejected by Discord without notification tool=${call.name} session=${session} audit=${id}`, error, { notify: false });
-    else if (error instanceof ApprovalCancelledError) logWarn(`Tool approval did not complete tool=${call.name} session=${session} audit=${id}`, undefined, { reason: error.message });
     else if (error instanceof WebPoolError && !error.notify) logWarn(`Web request ended tool=${call.name}`, undefined, { category: error.message });
     else if (error instanceof WebFetchExtractionError) logError(`Tool execution fallback available tool=${call.name} session=${session} audit=${id}`, error, { notify: false });
     else if (!(error instanceof ToolUsageError)) logError(`Tool execution failed tool=${call.name} session=${session} audit=${id}`, error, { notify: true, deduplicationKey: `Tool execution failed tool=${call.name} session=${session}` });

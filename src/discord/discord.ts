@@ -14,9 +14,9 @@ import { createWeatherToolRuntime, type WeatherToolRuntime } from '../tools/weat
 import { createMapsToolRuntime } from '../tools/maps-tools.js';
 import { startUi } from '../ui.js';
 import { GoogleAuth } from '../tools/google-auth.js';
-import { GoogleClient, type GoogleApprovalHandler } from '../tools/google-client.js';
+import { GoogleClient, type GoogleApprovalRequest } from '../tools/google-client.js';
 import { createGoogleToolRuntime, type GoogleToolRuntime } from '../tools/google-tools.js';
-import { GoogleApprovalBridge } from './google-approval.js';
+import { GoogleApprovalBridge, type GoogleApprovalOrigin, type GoogleApprovalResultEvent } from './google-approval.js';
 import { LocalToolRuntime } from '../tools/local-tools.js';
 import { ProgressRenderer } from '../agent/progress.js';
 import { Scheduler, type ScheduledTaskRequest } from '../scheduler.js';
@@ -81,10 +81,10 @@ class DiscordHandler {
   private readonly memoryCoordinator?: MemoryCoordinator;
   private readonly setPresence?: DiscordToolContext['setPresence'];
   private readonly readPresence?: DiscordToolContext['readPresence'];
-  private readonly googleApproval?: (channelId: string, request: Parameters<GoogleApprovalHandler>[0]) => ReturnType<GoogleApprovalHandler>;
+  private readonly googleApproval?: (origin: GoogleApprovalOrigin, request: GoogleApprovalRequest) => Promise<string>;
   private readonly subagentCoordinator: SubagentCoordinator;
   private stopping = false;
-  constructor(private readonly store: Store, private readonly getRuntime: () => RuntimeBundle, private readonly restart: ((channelId: string) => Promise<boolean>) | undefined, private readonly googleTools: GoogleToolRuntime | undefined, private readonly localTools: LocalToolRuntime, private readonly weatherTools: WeatherToolRuntime, options: { outputChannel: (id: string) => Promise<OutputChannel | undefined>; readOpeningMessage: (channelId: string) => Promise<SessionOpeningContext | undefined>; memoryCoordinator?: MemoryCoordinator; setPresence?: DiscordToolContext['setPresence']; readPresence?: DiscordToolContext['readPresence']; googleApproval?: (channelId: string, request: Parameters<GoogleApprovalHandler>[0]) => ReturnType<GoogleApprovalHandler> }) {
+  constructor(private readonly store: Store, private readonly getRuntime: () => RuntimeBundle, private readonly restart: ((channelId: string) => Promise<boolean>) | undefined, private readonly googleTools: GoogleToolRuntime | undefined, private readonly localTools: LocalToolRuntime, private readonly weatherTools: WeatherToolRuntime, options: { outputChannel: (id: string) => Promise<OutputChannel | undefined>; readOpeningMessage: (channelId: string) => Promise<SessionOpeningContext | undefined>; memoryCoordinator?: MemoryCoordinator; setPresence?: DiscordToolContext['setPresence']; readPresence?: DiscordToolContext['readPresence']; googleApproval?: (origin: GoogleApprovalOrigin, request: GoogleApprovalRequest) => Promise<string> }) {
     this.outputChannel = options.outputChannel;
     this.readOpeningMessage = options.readOpeningMessage;
     this.memoryCoordinator = options.memoryCoordinator;
@@ -578,7 +578,16 @@ class DiscordHandler {
         memoryWriteAllowed: () => this.store.memoryWriteAllowed(channelId),
         discordTools,
         googleTools: this.googleTools,
-        googleApproval: this.googleApproval ? request => this.googleApproval!(outputChannelId, request) : undefined,
+        googleApproval: this.googleApproval
+          ? request => this.googleApproval!({
+              channelId,
+              outputChannelId,
+              sessionId: session,
+              requesterId: job.requesterId,
+              entryKind: job.agent?.subagentOrigin?.entryKind ?? 'normal',
+              model: job.model,
+            }, request)
+          : undefined,
         localTools: this.localTools, webTools: runtime.webTools, weatherTools: this.weatherTools,
         mapsTools: runtime.settings.maps ? createMapsToolRuntime(runtime.settings.maps) : undefined,
         skillsTools: createSkillsToolRuntime(workspacePath),
@@ -716,6 +725,46 @@ class DiscordHandler {
       ? this.runBackground(event.parentSession, origin.outputChannelId, work)
       : this.enqueue(origin.channelId, work);
     void queued.catch(error => logError(`Could not enqueue subagent parent event event=${event.id}`, error));
+  }
+
+  handleGoogleApprovalResult(event: GoogleApprovalResultEvent): void {
+    if (this.stopping) return;
+    if (event.status === 'declined' || event.status === 'timed_out') {
+      logWarn(`Google approval ${event.status} approvalId=${event.approvalId} tool=${event.tool}`, undefined, { reason: event.error });
+    } else if (event.status === 'failed') {
+      logError(`Google approval failed approvalId=${event.approvalId} tool=${event.tool}`, event.error);
+    }
+    const work = async () => {
+      if (this.stopping) return;
+      try {
+        const target = await this.outputChannel(event.outputChannelId);
+        if (!target) {
+          logError(`Google approval output channel unavailable approvalId=${event.approvalId}`);
+          return;
+        }
+        if (this.stopping) return;
+        const content = formatGoogleApprovalNotice(event);
+        const { message: storedInput } = this.store.addReadyMessage(event.sessionId, 'user', content, {
+          sourceKind: 'approval_result',
+          channelId: event.channelId,
+          authorId: event.requesterId,
+        });
+        await this.runChannelInput(storedInput, {
+          channelId: event.channelId,
+          outputChannelId: event.outputChannelId,
+          entryKind: event.entryKind,
+          requesterId: event.requesterId,
+          triggerInputId: storedInput.id,
+          model: event.model,
+        }, target);
+      } catch (error) {
+        logError(`Google approval result delivery failed approvalId=${event.approvalId}`, error);
+      }
+    };
+    const queued = event.entryKind === 'scheduled'
+      ? this.runBackground(event.sessionId, event.outputChannelId, work)
+      : this.enqueue(event.channelId, work);
+    void queued.catch(error => logError(`Could not enqueue Google approval result approvalId=${event.approvalId}`, error));
   }
 
   // Channel inputs start a fresh session when the configured reset threshold has passed.
@@ -1158,7 +1207,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   } : undefined;
   const googleAuth = new GoogleAuth({ client: settings.google });
   const googleTools = settings.google ? createGoogleToolRuntime(new GoogleClient(googleAuth), config.attachmentDir) : undefined;
-  const googleApproval = new GoogleApprovalBridge(client, () => getRuntime().discord.ownerId);
+  const googleApproval = new GoogleApprovalBridge(client, () => getRuntime().discord.ownerId, event => handler.handleGoogleApprovalResult(event));
   const localTools = new LocalToolRuntime();
   const weatherTools = createWeatherToolRuntime();
   // Re-identifying resets presence to the login value, so the stored status is applied on every shardReady.
@@ -1173,7 +1222,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   client.on('shardReady', applyPresence);
   const handler = new DiscordHandler(store, getRuntime, requestRestart, googleTools, localTools, weatherTools, {
     memoryCoordinator,
-    googleApproval: (channelId, request) => googleApproval.requestApproval(channelId, request),
+    googleApproval: (origin, request) => googleApproval.requestApproval(origin, request),
     setPresence: input => { const presence = store.setDiscordPresence(input); applyPresence(); return presence; },
     readPresence: async (channelId, userId) => {
       const channel = await client.channels.fetch(channelId);
@@ -1365,3 +1414,26 @@ function formatContextUsage(sample: ReturnType<Store['contextUsage']>, model: st
 
 function isHighSurrogate(code: number): boolean { return code >= 0xD800 && code <= 0xDBFF; }
 function isLowSurrogate(code: number): boolean { return code >= 0xDC00 && code <= 0xDFFF; }
+
+function formatGoogleApprovalNotice(event: GoogleApprovalResultEvent): string {
+  const lines = [
+    `[Butler runtime notice] Google ${event.service} 確認結果`,
+    `account: ${event.account}`,
+    `tool: ${event.tool}`,
+    ...(event.description ? [`description: ${event.description}`] : []),
+    `approval_id: ${event.approvalId}`,
+    `status: ${event.status}`,
+    ...(event.choiceLabel || event.choiceValue ? [`choice: ${event.choiceLabel ?? event.choiceValue} (${event.choiceValue ?? ''})`] : []),
+  ];
+  if (event.status === 'completed' && event.result !== undefined) {
+    let serialized = '';
+    try { serialized = JSON.stringify(event.result); }
+    catch { serialized = String(event.result); }
+    const maxResultChars = 1500;
+    const trimmed = serialized.length <= maxResultChars ? serialized : `${serialized.slice(0, maxResultChars - 1)}…`;
+    lines.push(`result: ${trimmed}`);
+  }
+  if (event.error) lines.push(`error: ${event.error}`);
+  lines.push('若這是例行完成或無需向主人回報／接續處理的結果，請直接輸出 [no_reply]。');
+  return lines.join('\n');
+}

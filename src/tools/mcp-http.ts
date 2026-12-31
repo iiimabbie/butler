@@ -1,5 +1,5 @@
 import { readJsonResponse, readResponseBytes, ResponseSizeLimitError } from '../response-body.js';
-import { ApprovalCancelledError } from './tool-errors.js';
+import { ApprovalCancelledError, ApprovalPendingError } from './tool-errors.js';
 import { isRecord } from './tool-schema.js';
 
 const MCP_PROTOCOL_VERSION = '2026-07-28';
@@ -11,19 +11,19 @@ export type McpApprovalChoice = {
   label: string;
 };
 
+export type McpApprovalDecision =
+  | { action: 'accept'; choice: string }
+  | { action: 'decline' | 'cancel' };
+
 export type McpApprovalRequest = {
   tool: string;
   message: string;
   title: string;
   choices: McpApprovalChoice[];
-  signal?: AbortSignal;
+  resume: (decision: McpApprovalDecision) => Promise<unknown>;
 };
 
-export type McpApprovalDecision =
-  | { action: 'accept'; choice: string }
-  | { action: 'decline' | 'cancel' };
-
-export type McpApprovalHandler = (request: McpApprovalRequest) => Promise<McpApprovalDecision>;
+export type McpApprovalHandler = (request: McpApprovalRequest) => Promise<string>;
 
 export class McpHttpError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -34,7 +34,7 @@ export class McpHttpError extends Error {
 
 export type McpToolCallOptions = {
   url: string;
-  headers: Record<string, string>;
+  headers: Record<string, string> | (() => Promise<Record<string, string>>);
   toolName: string;
   toolArgs: Record<string, unknown>;
   timeoutMs: number;
@@ -55,53 +55,66 @@ export async function callMcpTool(options: McpToolCallOptions): Promise<unknown>
       }
     : undefined;
 
-  let requestState: string | undefined;
-  let inputResponses: Record<string, unknown> | undefined;
-  let lastDecisionDenied = false;
+  return sendElicitationRound(options, meta, 0, undefined, undefined, false, options.signal);
+}
 
-  for (let round = 0; round <= MAX_ELICITATION_ROUNDS; round++) {
-    const params: Record<string, unknown> = {
-      name: options.toolName,
-      arguments: options.toolArgs,
-      ...(requestState !== undefined ? { requestState } : {}),
-      ...(inputResponses !== undefined ? { inputResponses } : {}),
-      ...(meta ? { _meta: meta } : {}),
-    };
-    const rpc = await sendRpc(options, round + 1, params);
-    const result = rpc.result;
-    if (result.resultType !== 'input_required') {
-      return unwrapToolResult(result, options.label, lastDecisionDenied);
-    }
-    if (round === MAX_ELICITATION_ROUNDS) {
-      throw new Error(`${options.label}: approval loop did not complete`);
-    }
-    if (!options.onApproval) {
-      throw new Error(`${options.label}: this action requires owner approval via Discord, which is unavailable in this context`);
-    }
-    const elicitation = parseApprovalRequest(result, options.toolName, options.label);
-    const decision = await options.onApproval({
-      tool: options.toolName,
-      message: elicitation.message,
-      title: elicitation.title,
-      choices: elicitation.choices,
-      signal: options.signal,
-    });
-    lastDecisionDenied = decision.action !== 'accept' || decision.choice === 'DENY_ONCE';
-    requestState = elicitation.requestState;
-    inputResponses = decision.action === 'accept'
+async function sendElicitationRound(
+  options: McpToolCallOptions,
+  meta: Record<string, unknown> | undefined,
+  round: number,
+  requestState: string | undefined,
+  inputResponses: Record<string, unknown> | undefined,
+  lastDecisionDenied: boolean,
+  rpcSignal: AbortSignal | undefined,
+): Promise<unknown> {
+  const params: Record<string, unknown> = {
+    name: options.toolName,
+    arguments: options.toolArgs,
+    ...(requestState !== undefined ? { requestState } : {}),
+    ...(inputResponses !== undefined ? { inputResponses } : {}),
+    ...(meta ? { _meta: meta } : {}),
+  };
+  const rpc = await sendRpc(options, round + 1, params, rpcSignal);
+  const result = rpc.result;
+  if (result.resultType !== 'input_required') {
+    return unwrapToolResult(result, options.label, lastDecisionDenied);
+  }
+  if (round === MAX_ELICITATION_ROUNDS) {
+    throw new Error(`${options.label}: approval loop did not complete`);
+  }
+  if (!options.onApproval) {
+    throw new Error(`${options.label}: this action requires owner approval via Discord, which is unavailable in this context`);
+  }
+
+  const elicitation = parseApprovalRequest(result, options.toolName, options.label);
+  const resume = (decision: McpApprovalDecision): Promise<unknown> => {
+    const nextDenied = decision.action !== 'accept' || decision.choice === 'DENY_ONCE';
+    const nextInputResponses = decision.action === 'accept'
       ? { approval_choice: { action: 'accept', content: { approval_choice: decision.choice } } }
       : { approval_choice: { action: decision.action } };
-  }
-  throw new Error(`${options.label}: approval loop exited unexpectedly`);
+    // Subsequent RPCs run asynchronously after the original turn may have ended, so only per-RPC timeouts apply.
+    return sendElicitationRound(options, meta, round + 1, elicitation.requestState, nextInputResponses, nextDenied, undefined);
+  };
+
+  const approvalId = await options.onApproval({
+    tool: options.toolName,
+    message: elicitation.message,
+    title: elicitation.title,
+    choices: elicitation.choices,
+    resume,
+  });
+  throw new ApprovalPendingError(approvalId);
 }
 
 async function sendRpc(
   options: McpToolCallOptions,
   id: number,
   params: Record<string, unknown>,
+  rpcSignal: AbortSignal | undefined,
 ): Promise<{ result: Record<string, unknown> }> {
+  const resolvedHeaders = typeof options.headers === 'function' ? await options.headers() : options.headers;
   const timeout = AbortSignal.timeout(options.timeoutMs);
-  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const signal = rpcSignal ? AbortSignal.any([rpcSignal, timeout]) : timeout;
   let response: Response;
   try {
     response = await fetch(options.url, {
@@ -116,14 +129,14 @@ async function sendRpc(
               'mcp-name': options.toolName,
             }
           : {}),
-        ...options.headers,
+        ...resolvedHeaders,
       },
       body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params }),
       redirect: 'error',
       signal,
     });
   } catch {
-    if (options.signal?.aborted) throw new Error(`${options.label}: request aborted`);
+    if (rpcSignal?.aborted) throw new Error(`${options.label}: request aborted`);
     throw new Error(`${options.label}: ${timeout.aborted ? 'request timed out' : 'connection failed; outcome is unknown and was not retried'}`);
   }
   if (!response.ok) {
@@ -138,7 +151,7 @@ async function sendRpc(
       ? parseSseJsonRpc(await readResponseBytes(response, options.maxBytes, signal), id)
       : await readJsonResponse(response, options.maxBytes, signal);
   } catch (error) {
-    if (options.signal?.aborted) throw new Error(`${options.label}: request aborted`);
+    if (rpcSignal?.aborted) throw new Error(`${options.label}: request aborted`);
     const reason = timeout.aborted
       ? 'request timed out'
       : error instanceof ResponseSizeLimitError
