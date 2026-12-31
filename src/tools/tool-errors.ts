@@ -15,9 +15,9 @@ export class WebFetchExtractionError extends Error {
     this.name = 'WebFetchExtractionError';
   }
 }
-const SILENT_MENTION_MESSAGE = /\bHTTP\s+(?:408|429|504)\b|^429\b|\bLLM\s+HTTP\s+403\b|Compaction request failed with HTTP\s+403\b|\btimed?\s*out\b|\bdeadline\s+exceeded\b|\bETIMEDOUT\b|逾時|\bcode=(?:moderation_blocked|content_policy_violation)\b|\brejected by the safety system\b/i;
+const SILENT_MENTION_MESSAGE = /\bHTTP\s+(?:408|429|502|503|504)\b|^429\b|\bLLM\s+HTTP\s+403\b|Compaction request failed with HTTP\s+403\b|\btimed?\s*out\b|\bdeadline\s+exceeded\b|\bETIMEDOUT\b|逾時|\bcode=(?:moderation_blocked|content_policy_violation)\b|\brejected by the safety system\b/i;
 const SILENT_MENTION_CODE = /TIMEOUT|ETIMEDOUT|moderation_blocked|content_policy_violation/i;
-const SILENT_MENTION_STATUS = new Set<unknown>([408, '408', 429, '429', 504, '504']);
+const SILENT_MENTION_STATUS = new Set<unknown>([408, '408', 429, '429', 502, '502', 503, '503', 504, '504']);
 
 /** Errors that still post to the error webhook but should not ping the configured mention user. */
 export function isSilentMentionError(value: unknown, depth = 0): boolean {
