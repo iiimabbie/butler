@@ -10,13 +10,14 @@ const GMAIL_MODIFY = 'https://www.googleapis.com/auth/gmail.modify';
 const GMAIL_SETTINGS_BASIC = 'https://www.googleapis.com/auth/gmail.settings.basic';
 const DOCS = 'https://www.googleapis.com/auth/documents';
 const SHEETS = 'https://www.googleapis.com/auth/spreadsheets';
+const CALENDAR_LIST_READONLY = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly';
 // Connection only requires the base scopes; optional scopes are checked by their consumers.
 const BASE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.compose',
   'https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/tasks',
   'https://www.googleapis.com/auth/drive.readonly', 'https://www.googleapis.com/auth/drive.file',
 ];
-const GOOGLE_SCOPES = [...BASE_SCOPES, GMAIL_MODIFY, GMAIL_SETTINGS_BASIC, MAIL, DOCS, SHEETS];
+const GOOGLE_SCOPES = [...BASE_SCOPES, GMAIL_MODIFY, GMAIL_SETTINGS_BASIC, MAIL, DOCS, SHEETS, CALENDAR_LIST_READONLY];
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const TOKEN_PATH = projectPath('.data/google/tokens.json');
 
