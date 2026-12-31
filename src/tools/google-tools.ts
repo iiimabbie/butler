@@ -96,8 +96,8 @@ const schemas: Record<string, { description: string; properties: Record<string, 
   calendar_list_calendars: { description: 'List the authenticated user’s Google Calendars.', properties: { max_results: count(250, 100), page_token: anyString }, required: [] },
   calendar_get: { description: 'Get a single Google Calendar event by event_id. Defaults to the primary calendar.', properties: { event_id: str, calendar_id: str }, required: ['event_id'] },
   calendar_search: { description: 'Search Google Calendar events by query string.', properties: { query: str, max_results: count(50, 20), page_token: anyString }, required: ['query'] },
-  calendar_create: { description: 'Create a calendar event. Set all_day=true for YYYY-MM-DD dates; end is the day after the last included day. Timed values use RFC3339 with timezone offsets. Defaults to the primary calendar.', properties: { summary: str, start: str, end: str, all_day: { type: 'boolean' }, description: anyString, location: anyString, calendar_id: str, recurrence: { type: 'array', items: anyString }, time_zone: str }, required: ['summary', 'start', 'end'] },
-  calendar_update: { description: 'Update supplied event fields only. Omit all_day to preserve the event type; setting it requires both start and end. All-day dates use YYYY-MM-DD with end one day after the last included day; timed values use RFC3339 with timezone offsets. Defaults to the primary calendar.', properties: { event_id: str, calendar_id: str, summary: str, start: str, end: str, all_day: { type: 'boolean' }, description: anyString, location: anyString, time_zone: str }, required: ['event_id'] },
+  calendar_create: { description: 'Create a calendar event. Set all_day=true for YYYY-MM-DD dates; end is the day after the last included day. Timed values use RFC3339 with timezone offsets. Defaults to the primary calendar.', properties: { summary: str, start: str, end: str, all_day: { type: 'boolean' }, description: anyString, location: anyString, calendar_id: str, recurrence: { type: 'array', items: anyString }, time_zone: str, attendees: recipients, notification_level: { type: 'string', enum: ['NONE', 'EXTERNAL_ONLY', 'ALL'] } }, required: ['summary', 'start', 'end'] },
+  calendar_update: { description: 'Update supplied event fields only. Omit all_day to preserve the event type; setting it requires both start and end. All-day dates use YYYY-MM-DD with end one day after the last included day; timed values use RFC3339 with timezone offsets. Defaults to the primary calendar.', properties: { event_id: str, calendar_id: str, summary: str, start: str, end: str, all_day: { type: 'boolean' }, description: anyString, location: anyString, time_zone: str, add_attendees: recipients, remove_attendees: recipients, notification_level: { type: 'string', enum: ['NONE', 'EXTERNAL_ONLY', 'ALL'] } }, required: ['event_id'] },
   calendar_delete: { description: 'Delete a calendar event. Defaults to the primary calendar.', properties: { event_id: str, calendar_id: str }, required: ['event_id'] },
   calendar_respond: { description: 'Respond to a calendar event invitation (accepted, tentative, or declined). Defaults to the primary calendar.', properties: { event_id: str, response_status: { type: 'string', enum: ['accepted', 'tentative', 'declined'] }, calendar_id: str, response_comment: anyString, notification_level: { type: 'string', enum: ['NONE', 'EXTERNAL_ONLY', 'ALL'] } }, required: ['event_id', 'response_status'] },
   tasks_lists: { description: "List the authenticated user's Google Tasks task lists (the lists themselves, not the tasks inside a list). Returns each list's name and ID.", properties: { max_results: count(100, 20) }, required: [] },
@@ -115,6 +115,7 @@ const schemas: Record<string, { description: string; properties: Record<string, 
   google_drive_search: { description: 'Search Drive by filename substring, excluding trash.', properties: { query: str, max_results: count(100, 10), page_token: anyString }, required: ['query'] },
   google_drive_read: { description: 'Read a Drive file as text (Docs, Sheets, Slides, and text files).', properties: { file_id: str }, required: ['file_id'] },
   google_drive_upload: { description: 'Create a new Drive file; never overwrite. Provide content or file_path, not both. file_path must be inside the configured attachment directory; relative paths use that directory.', properties: { name: str, content: anyString, file_path: str, mime_type: str, folder_id: str }, required: ['name'] },
+  drive_create: { description: 'Create a new Google Drive file, folder, or native Google Workspace file (Docs, Sheets, Slides). Omit content/file_path to create an empty file/folder with mime_type (e.g. application/vnd.google-apps.spreadsheet, application/vnd.google-apps.document, application/vnd.google-apps.folder).', properties: { title: str, mime_type: str, parent_id: str, content: anyString, file_path: str, convert_to_google_type: { type: 'boolean', default: true } }, required: ['title'] },
   drive_metadata: { description: 'Get metadata (and optional content snippets/rich metadata) for a Drive file.', properties: { file_id: str, include_rich_metadata: { type: 'boolean' }, include_externality_state: { type: 'boolean' }, exclude_content_snippets: { type: 'boolean' }, snippet_verbosity: driveSnippetVerbosity }, required: ['file_id'] },
   drive_recent: { description: 'List recent Drive files.', properties: { max_results: count(100, 20), page_token: anyString, order_by: str, include_externality_state: { type: 'boolean' }, exclude_content_snippets: { type: 'boolean' }, snippet_verbosity: driveSnippetVerbosity }, required: [] },
   drive_update: { description: 'Update Drive file metadata, parent folder, starred/locked state, or app properties.', properties: { file_id: str, title: str, description: anyString, parent_id: str, starred: { type: 'boolean' }, folder_color_rgb: str, read_only: { type: 'boolean' }, read_only_reason: anyString, writers_can_share: { type: 'boolean' }, inherited_permissions_disabled: { type: 'boolean' }, etag: str, download_restriction: driveDownloadRestriction, upsert_app_properties: { type: 'array', items: driveAppProperty, minItems: 1 }, remove_app_properties: { type: 'array', items: driveAppProperty, minItems: 1 } }, required: ['file_id'] },
@@ -143,7 +144,7 @@ const googleGroups: Record<string, Record<string, string>> = {
   google_calendar_manage: { create: 'calendar_create', update: 'calendar_update', delete: 'calendar_delete', respond: 'calendar_respond' },
   google_tasks_read: { lists: 'tasks_lists', list: 'tasks_list', get: 'tasks_get' },
   google_tasks_manage: { create: 'tasks_create', update: 'tasks_update', complete: 'tasks_complete', uncomplete: 'tasks_uncomplete', delete: 'tasks_delete', undelete: 'tasks_undelete', move: 'tasks_move', create_list: 'tasks_create_list', update_list: 'tasks_update_list' },
-  google_drive_manage: { metadata: 'drive_metadata', recent: 'drive_recent', update: 'drive_update', copy: 'drive_copy', trash: 'drive_trash', upload_revision: 'drive_upload_revision' },
+  google_drive_manage: { create: 'drive_create', metadata: 'drive_metadata', recent: 'drive_recent', update: 'drive_update', copy: 'drive_copy', trash: 'drive_trash', upload_revision: 'drive_upload_revision' },
   google_sheets_read: { spreadsheet: 'sheets_spreadsheet', values: 'sheets_values' },
   google_sheets_manage: { update: 'sheets_update', append: 'sheets_append', clear: 'sheets_clear', batch_update: 'sheets_batch_update', update_formulas: 'sheets_update_formulas', insert_dimension: 'sheets_insert_dimension', copy_sheet: 'sheets_copy_sheet' },
 };
@@ -154,10 +155,10 @@ const googleGroupDescriptions: Record<string, string> = {
   google_gmail_settings_read: `Read Gmail labels and filters.\nlabels — List system and user labels; optional account.\nfilters — List Gmail filters; optional page_size, page_token, account.`,
   google_gmail_settings_manage: `Manage Gmail labels and filters.\ncreate_label — Create a label; required display_name; optional auto_create_parent_labels, color_preset, message_list_visibility (SHOW|HIDE), label_list_visibility (LABEL_SHOW|LABEL_SHOW_IF_UNREAD|LABEL_HIDE), account.\nupdate_label — Update a label; required label_id and at least one field to update; optional account.\ncreate_filter — Create a filter; required criteria and filter_action; optional account.`,
   google_calendar_read: `Read Google Calendars and events.\ncalendars — List calendars; optional max_results, page_token.\nget — Get a single event; required event_id; optional calendar_id (defaults to primary).\nsearch — Search events by text query; required query; optional max_results, page_token.`,
-  google_calendar_manage: `Create, update, delete or respond to calendar events.\ncreate — Create an event; required summary, start, end; all_day uses YYYY-MM-DD with exclusive end, timed values need RFC3339 offsets; optional recurrence as RFC 5545 lines (e.g. RRULE:FREQ=YEARLY), timed recurring events also need time_zone (IANA); defaults to primary calendar.\nupdate — Update supplied event fields only; required event_id; omit all_day to preserve type, setting it requires start and end; defaults to primary calendar.\ndelete — Delete an event; required event_id; defaults to primary calendar.\nrespond — Respond to an event invitation; required event_id, response_status (accepted|tentative|declined); optional calendar_id, response_comment, notification_level (NONE|EXTERNAL_ONLY|ALL).`,
+  google_calendar_manage: `Create, update, delete or respond to calendar events.\ncreate — Create an event; required summary, start, end; all_day uses YYYY-MM-DD with exclusive end, timed values need RFC3339 offsets; optional recurrence as RFC 5545 lines (e.g. RRULE:FREQ=YEARLY), timed recurring events also need time_zone (IANA), attendees (email list), notification_level (NONE|EXTERNAL_ONLY|ALL); defaults to primary calendar.\nupdate — Update supplied event fields only; required event_id; omit all_day to preserve type, setting it requires start and end; optional add_attendees, remove_attendees, notification_level; defaults to primary calendar.\ndelete — Delete an event; required event_id; defaults to primary calendar.\nrespond — Respond to an event invitation; required event_id, response_status (accepted|tentative|declined); optional calendar_id, response_comment, notification_level (NONE|EXTERNAL_ONLY|ALL).`,
   google_tasks_read: `Read Google Tasks lists and tasks.\nlists — List task lists, not their tasks; returns names and IDs.\nlist — List tasks; defaults to @default and excludes completed tasks; optional task_list_id, show_completed, max_results, page_token.\nget — Get a single task by task_id (including completed or deleted tasks); required task_id.`,
   google_tasks_manage: `Manage Google Tasks and task lists.\ncreate — Create a task; required title; optional notes and task_list_id (list IDs come from google_tasks_read action=lists); defaults to @default.\nupdate — Update supplied task fields; required task_id; optional title and notes (empty notes clears notes).\ncomplete — Mark a task completed; required task_id.\nuncomplete — Mark a completed task as uncompleted; required task_id.\ndelete — Delete a task; required task_id.\nundelete — Restore a deleted task; required task_id.\nmove — Move a task within its list or to another list; required task_id; optional destination_task_list_id, preceding_task_id.\ncreate_list — Create a new task list; required title.\nupdate_list — Rename an existing task list; required task_list_id and title.`,
-  google_drive_manage: `Manage Google Drive files.\nmetadata — Get file metadata; required file_id; optional include_rich_metadata, include_externality_state, exclude_content_snippets, snippet_verbosity.\nrecent — List recent files; optional max_results, page_token, order_by, include_externality_state, exclude_content_snippets, snippet_verbosity.\nupdate — Update file metadata, parent folder, starred/locked state, or app properties; required file_id and at least one field to update.\ncopy — Copy a file; required file_id; optional title, parent_id, pregenerated_id.\ntrash — Move a file to Trash; required file_id.\nupload_revision — Upload a new revision for an existing blob file; required file_id and exactly one of content or file_path; optional mime_type, etag.`,
+  google_drive_manage: `Manage Google Drive files.\ncreate — Create a new Drive file, folder, or native Google Workspace file (Docs, Sheets, Slides); required title; optional mime_type (e.g. application/vnd.google-apps.spreadsheet, application/vnd.google-apps.document, application/vnd.google-apps.folder), parent_id, content or file_path, convert_to_google_type (default true).\nmetadata — Get file metadata; required file_id; optional include_rich_metadata, include_externality_state, exclude_content_snippets, snippet_verbosity.\nrecent — List recent files; optional max_results, page_token, order_by, include_externality_state, exclude_content_snippets, snippet_verbosity.\nupdate — Update file metadata, parent folder, starred/locked state, or app properties; required file_id and at least one field to update.\ncopy — Copy a file; required file_id; optional title, parent_id, pregenerated_id.\ntrash — Move a file to Trash; required file_id.\nupload_revision — Upload a new revision for an existing blob file; required file_id and exactly one of content or file_path; optional mime_type, etag.`,
   google_sheets_read: `Read Google Sheets metadata or cell values.\nspreadsheet — Get spreadsheet title, sheets and optional grid data; required spreadsheet_id; optional ranges, include_grid_data, include_comments.\nvalues — Read cell values in an A1 range; required spreadsheet_id, range.`,
   google_sheets_manage: `Modify Google Sheets values, formulas, structure, or sheets.\nupdate — Overwrite values in an A1 range; required spreadsheet_id, range, values.\nappend — Append rows after a table in an A1 range; required spreadsheet_id, range, values.\nclear — Clear cell values in one or more A1 ranges; required spreadsheet_id, ranges.\nbatch_update — Apply Sheets API batchUpdate requests; required spreadsheet_id, requests; optional required_revision_id.\nupdate_formulas — Write formula strings (starting with =) to an A1 range; required spreadsheet_id, range, formulas.\ninsert_dimension — Insert rows or columns; required spreadsheet_id, sheet_id, dimension (ROWS|COLUMNS), start_index, end_index; optional inherit_from_before.\ncopy_sheet — Copy a sheet to another spreadsheet; required spreadsheet_id, sheet_id, destination_spreadsheet_id.`,
 };
@@ -467,7 +468,17 @@ async function execute(
       params.recurrenceData = a.recurrence;
     }
     if (a.time_zone !== undefined) params.timeZone = s('time_zone');
-    const fieldCount = Object.keys(params).filter(k => k !== 'calendarId' && k !== 'eventId').length;
+    if (create && a.attendees !== undefined) {
+      params.attendees = parseRecipients('attendees', a.attendees).map(email => ({ email }));
+    }
+    if (!create && a.add_attendees !== undefined) {
+      params.addedAttendees = parseRecipients('add_attendees', a.add_attendees).map(email => ({ email }));
+    }
+    if (!create && a.remove_attendees !== undefined) {
+      params.removedAttendeeEmails = parseRecipients('remove_attendees', a.remove_attendees);
+    }
+    if (a.notification_level !== undefined) params.notificationLevel = s('notification_level');
+    const fieldCount = Object.keys(params).filter(k => k !== 'calendarId' && k !== 'eventId' && k !== 'notificationLevel').length;
     if (!fieldCount) throw new ToolUsageError('At least one event field must be supplied');
     return c.call('calendar', create ? 'create_event' : 'update_event', params, callOpts());
   }
@@ -614,6 +625,28 @@ async function execute(
       disableConversionToGoogleType: true,
       ...(a.folder_id !== undefined ? { parentId: s('folder_id') } : {}),
       ...payload,
+    }, callOpts());
+  }
+
+  if (n === 'drive_create') {
+    const hasContent = a.content !== undefined || a.file_path !== undefined;
+    if (hasContent) {
+      const payload = await prepareDriveUploadContent(a, attachmentDir);
+      return c.call('drive', 'create_file', {
+        title: s('title'),
+        ...(a.parent_id !== undefined ? { parentId: s('parent_id') } : {}),
+        ...(a.convert_to_google_type === false ? { disableConversionToGoogleType: true } : {}),
+        ...payload,
+      }, callOpts());
+    }
+    const mime = a.mime_type !== undefined ? s('mime_type') : undefined;
+    if (mime !== undefined && !/^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(mime)) {
+      throw new ToolUsageError('mime_type must be a MIME type without parameters or newlines');
+    }
+    return c.call('drive', 'create_file', {
+      title: s('title'),
+      ...(a.parent_id !== undefined ? { parentId: s('parent_id') } : {}),
+      ...(mime !== undefined ? { contentMimeType: mime } : {}),
     }, callOpts());
   }
 
