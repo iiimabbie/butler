@@ -965,9 +965,13 @@ async function sendText(message: Pick<TextMessage, 'channelId' | 'messageId' | '
   logTrace('discord_delivery_complete', { ...context, chunks: chunks.length });
 }
 
-// ASCII upload names with unique slots survive Discord filename normalization.
+const DISCORD_SPOILER_PREFIX = 'SPOILER_';
+
+// ASCII upload names with unique slots survive Discord filename normalization; keep Discord's SPOILER_ prefix first.
 function outgoingAttachmentName(name: string, slot: number): string {
-  return `butler-${slot}-${name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
+  const spoiler = name.startsWith(DISCORD_SPOILER_PREFIX);
+  const body = (spoiler ? name.slice(DISCORD_SPOILER_PREFIX.length) : name).replace(/[^A-Za-z0-9._-]/g, '_');
+  return `${spoiler ? DISCORD_SPOILER_PREFIX : ''}butler-${slot}-${body}`;
 }
 
 // files are the uploads of this Discord message, already carrying their outgoing names.
