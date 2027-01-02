@@ -105,7 +105,7 @@ export async function executeCall(store: Store, session: string, call: FunctionC
       try { if (!statSync(cwd).isDirectory()) throw new Error('Not a directory'); }
       catch { throw new ToolUsageError('Subagent cwd must be an absolute path to an existing directory'); }
       const windowId = store.createSubagentWindow(session, model, cwd, task);
-      result = config.subagentCoordinator.start({ id: windowId, parentSession: session, task: task.task, origin: config.subagentOrigin, execute: subagentExecutor(store, session, windowId, config, model, runAsk) });
+      result = config.subagentCoordinator.start({ id: windowId, parentSession: session, task: task.task, model, origin: config.subagentOrigin, execute: subagentExecutor(store, session, windowId, config, model, runAsk) });
     } else if (call.name === 'subagent_list') {
       if (!config.subagentCoordinator) throw new ToolUsageError('Subagent is unavailable');
       result = { items: config.subagentCoordinator.list(session, (runtimeArgs.offset ?? 0) as number, (runtimeArgs.limit ?? 20) as number) };
@@ -123,7 +123,7 @@ export async function executeCall(store: Store, session: string, call: FunctionC
       const model = await validateSubagentModel((runtimeArgs.model as string | undefined) ?? window.model, config.baseUrl, config.apiKey, config.subagent.blockedModels);
       store.setSubagentModel(window.id, model);
       const resume = subagentExecutor(store, session, subagentId, config, model, runAsk);
-      result = config.subagentCoordinator.message(subagentId, session, runtimeArgs.message as string, resume);
+      result = config.subagentCoordinator.message(subagentId, session, runtimeArgs.message as string, resume, model);
     } else if (call.name === 'memory_recall' || call.name === 'memory_reflect') {
       if (!config.hindsight) throw new ToolUsageError('Shared memory is unavailable');
       const query = runtimeArgs.query as string;

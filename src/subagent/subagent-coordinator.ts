@@ -5,13 +5,14 @@ import type { Store } from '../store.js';
 export type SubagentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'interrupted' | 'stopping' | 'stopped';
 export type SubagentEvent = { id: string; runId: string; subagentId: string; parentSession: string; parentInputId?: string; message: string; kind?: 'completed' | 'failed' | 'interrupted' | 'stopped'; status: 'pending' | 'processing' | 'delivered' | 'failed_unknown' };
 export type SubagentOrigin = { channelId: string; outputChannelId: string; entryKind: 'normal' | 'scheduled' | 'notification'; requesterId?: string; triggerInputId?: string; model?: string };
-export type SubagentSnapshot = { id: string; parentSession: string; runId: string; status: SubagentStatus; task: string; createdAt: string; updatedAt: string; origin?: SubagentOrigin; result?: unknown; error?: string; turns?: number; currentTool?: string; currentCallId?: string; activity?: string; stopRequested?: { reason: string; requestedAt: string } };
+export type SubagentSnapshot = { id: string; parentSession: string; runId: string; status: SubagentStatus; task: string; model?: string; createdAt: string; updatedAt: string; origin?: SubagentOrigin; result?: unknown; error?: string; turns?: number; currentTool?: string; currentCallId?: string; activity?: string; stopRequested?: { reason: string; requestedAt: string } };
 type Execute = (signal: AbortSignal, runId: string, task: string, resume: boolean) => Promise<string>;
 // resumeAfterStop: a message arrived while stopping; the window resumes once the stopped run ends.
-type Entry = { snapshot: SubagentSnapshot; abort: AbortController; resumeAfterStop?: Execute };
+type Entry = { snapshot: SubagentSnapshot; abort: AbortController; resumeAfterStop?: { execute: Execute; model?: string } };
 type Hooks = {
   onEvent: (event: SubagentEvent) => void | Promise<void>;
   onIdle: () => void;
+  onActiveChange?: () => void;
 };
 
 export class SubagentCoordinator {
@@ -27,14 +28,14 @@ export class SubagentCoordinator {
     }
   }
 
-  start(input: { id: string; parentSession: string; task: string; origin?: SubagentSnapshot['origin']; execute: Execute; resume?: boolean }): { subagent_id: string; run_id: string; accepted: true; status: SubagentStatus } {
+  start(input: { id: string; parentSession: string; task: string; model?: string; origin?: SubagentSnapshot['origin']; execute: Execute; resume?: boolean }): { subagent_id: string; run_id: string; accepted: true; status: SubagentStatus } {
     if (this.frozen) throw new Error('Subagents are frozen');
     const current = this.entries.get(input.id);
     if (current && current.snapshot.parentSession !== input.parentSession) throw new Error('Unknown subagent window for this parent session');
     if (current && ['queued', 'running', 'stopping'].includes(current.snapshot.status)) throw Object.assign(new Error('This subagent window is active; use subagent_send'), { subagent_id: input.id });
     const runId = randomUUID();
     const now = new Date().toISOString();
-    const entry: Entry = { snapshot: { id: input.id, parentSession: input.parentSession, runId, status: 'queued', task: input.task, origin: input.origin ?? current?.snapshot.origin, createdAt: current?.snapshot.createdAt ?? now, updatedAt: now }, abort: new AbortController() };
+    const entry: Entry = { snapshot: { id: input.id, parentSession: input.parentSession, runId, status: 'queued', task: input.task, model: input.model ?? current?.snapshot.model, origin: input.origin ?? current?.snapshot.origin, createdAt: current?.snapshot.createdAt ?? now, updatedAt: now }, abort: new AbortController() };
     this.entries.set(input.id, entry);
     this.store.saveSubagentRun(entry.snapshot);
     const work = Promise.resolve().then(async () => {
@@ -64,9 +65,11 @@ export class SubagentCoordinator {
       }
     });
     this.running.add(work);
+    this.hooks.onActiveChange?.();
     void work.finally(() => {
       this.running.delete(work);
-      if (entry.resumeAfterStop && !this.frozen) this.start({ id: input.id, parentSession: input.parentSession, task: entry.snapshot.task, origin: entry.snapshot.origin, execute: entry.resumeAfterStop, resume: true });
+      if (entry.resumeAfterStop && !this.frozen) this.start({ id: input.id, parentSession: input.parentSession, task: entry.snapshot.task, origin: entry.snapshot.origin, execute: entry.resumeAfterStop.execute, model: entry.resumeAfterStop.model, resume: true });
+      else this.hooks.onActiveChange?.();
       this.hooks.onIdle();
     }).catch(() => undefined);
     return { subagent_id: input.id, run_id: runId, accepted: true, status: 'queued' };
@@ -83,13 +86,13 @@ export class SubagentCoordinator {
     return { ...snapshot, result: text.slice(offset, offset + limit * 1000), resultLength: text.length, nextOffset: offset + limit * 1000 < text.length ? offset + limit * 1000 : undefined };
   }
 
-  message(id: string, parentSession: string, message: string, resume: Execute) {
+  message(id: string, parentSession: string, message: string, resume: Execute, model?: string) {
     if (this.frozen) throw new Error('Subagents are frozen');
     const entry = this.entries.get(id);
     if (!entry || entry.snapshot.parentSession !== parentSession) throw new Error('Unknown subagent window for this parent session');
     this.store.enqueueSubagentMessage(id, message);
-    if (entry.snapshot.status === 'stopping') entry.resumeAfterStop = resume;
-    else if (!['queued', 'running'].includes(entry.snapshot.status)) this.start({ id, parentSession, task: entry.snapshot.task, origin: entry.snapshot.origin, execute: resume, resume: true });
+    if (entry.snapshot.status === 'stopping') entry.resumeAfterStop = { execute: resume, model };
+    else if (!['queued', 'running'].includes(entry.snapshot.status)) this.start({ id, parentSession, task: entry.snapshot.task, origin: entry.snapshot.origin, execute: resume, model, resume: true });
     return { accepted: true, subagent_id: id };
   }
 
@@ -117,6 +120,9 @@ export class SubagentCoordinator {
   freeze() { this.frozen = true; for (const entry of this.entries.values()) entry.abort.abort(); }
   async drain() { await Promise.allSettled([...this.running]); }
   get activeCount() { return this.running.size; }
+  activeModels(): string[] {
+    return [...this.entries.values()].filter(({ snapshot }) => ['queued', 'running', 'stopping'].includes(snapshot.status)).map(({ snapshot }) => snapshot.model ?? 'subagent');
+  }
   activeRuns(parentSession: string): number {
     return [...this.entries.values()].filter(({ snapshot }) => snapshot.parentSession === parentSession && ['queued', 'running', 'stopping'].includes(snapshot.status)).length;
   }
