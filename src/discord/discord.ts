@@ -1,5 +1,5 @@
 import { DEFAULT_SCHEDULE_TIMEZONE, localDate } from '../timezone.js';
-import { ActivityType, Client, EmbedBuilder, GatewayIntentBits, MessageReferenceType, MessageFlags, Partials, PermissionFlagsBits, type Presence, Routes, SlashCommandBuilder } from 'discord.js';
+import { ActivityType, ApplicationCommandType, Client, ContextMenuCommandBuilder, EmbedBuilder, GatewayIntentBits, MessageReferenceType, MessageFlags, Partials, PermissionFlagsBits, type Presence, Routes, SlashCommandBuilder } from 'discord.js';
 import { execFile } from 'node:child_process';
 import type { Store, StoredMessage } from '../store.js';
 import { ask, isNoReply, type AgentConfig } from '../agent/agent.js';
@@ -1098,7 +1098,14 @@ const commandDefinitions = {
   bot_reply: new SlashCommandBuilder().setDescription('Set replies to other bots that mention Butler').addBooleanOption(option => option.setName('enabled').setDescription('Enable replies and Discord tools for bot mentions').setRequired(true)),
 };
 type CommandName = keyof typeof commandDefinitions;
-const commands = Object.entries(commandDefinitions).map(([name, command]) => command.setName(name).toJSON());
+// Message context menu commands that invoke channel-level commands without reading the clicked message.
+const messageContextCommands: Record<string, CommandName> = {
+  Status: 'status',
+};
+const commands = [
+  ...Object.entries(commandDefinitions).map(([name, command]) => command.setName(name).toJSON()),
+  ...Object.keys(messageContextCommands).map(name => new ContextMenuCommandBuilder().setName(name).setType(ApplicationCommandType.Message).toJSON()),
+];
 
 export function readDiscordConfig(config: ButlerConfig): DiscordConfig {
   return {
@@ -1132,13 +1139,17 @@ export async function registerDiscordCommands(config: ButlerConfig): Promise<voi
   } finally { await client.destroy(); }
 }
 
-async function handleInteraction(handler: DiscordHandler, interaction: import('discord.js').ChatInputCommandInteraction): Promise<void> {
-  if (!Object.hasOwn(commandDefinitions, interaction.commandName)) return;
+async function handleInteraction(handler: DiscordHandler, interaction: import('discord.js').ChatInputCommandInteraction | import('discord.js').MessageContextMenuCommandInteraction): Promise<void> {
+  const command = interaction.isMessageContextMenuCommand()
+    ? (Object.hasOwn(messageContextCommands, interaction.commandName) ? messageContextCommands[interaction.commandName] : undefined)
+    : (Object.hasOwn(commandDefinitions, interaction.commandName) ? interaction.commandName as CommandName : undefined);
+  if (!command) return;
+  const chat = interaction.isChatInputCommand() ? interaction : undefined;
   try {
-    const restart = interaction.commandName === 'restart';
+    const restart = command === 'restart';
     const deferred = restart ? Promise.resolve(true) : interaction.deferReply({ flags: 64 }).then(() => true, () => false);
     let acknowledged = false;
-    await handler.command({channelId: interaction.channelId ?? '', applicationId: interaction.applicationId, interactionToken: interaction.token, command: interaction.commandName as CommandName, enabled: interaction.commandName === 'bot_reply' ? interaction.options.getBoolean('enabled') ?? undefined : undefined, model: interaction.options.getString('id') ?? undefined, effort: interaction.commandName === 'model' ? interaction.options.getString('effort') as CommandContext['effort'] ?? undefined : undefined, replyMode: interaction.commandName === 'replymode' ? interaction.options.getString('value') as CommandContext['replyMode'] ?? undefined : undefined, mode: interaction.commandName === 'mode' ? interaction.options.getString('value') as 'queue' | 'steer' | null ?? undefined : undefined, reply: async (content, options) => {
+    await handler.command({channelId: interaction.channelId ?? '', applicationId: interaction.applicationId, interactionToken: interaction.token, command, enabled: chat && command === 'bot_reply' ? chat.options.getBoolean('enabled') ?? undefined : undefined, model: chat ? chat.options.getString('id') ?? undefined : undefined, effort: chat && command === 'model' ? chat.options.getString('effort') as CommandContext['effort'] ?? undefined : undefined, replyMode: chat && command === 'replymode' ? chat.options.getString('value') as CommandContext['replyMode'] ?? undefined : undefined, mode: chat && command === 'mode' ? chat.options.getString('value') as 'queue' | 'steer' | null ?? undefined : undefined, reply: async (content, options) => {
       if (restart && !acknowledged) {
         acknowledged = true;
         return interaction.reply({ content, flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds, allowedMentions: ALLOWED_MENTIONS });
@@ -1400,7 +1411,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   });
   client.on('interactionCreate', interaction => {
     if (interaction.isAutocomplete()) { const runtime = getRuntime(); void handleAutocomplete(runtime.discord, interaction, runtime.settings.image).catch(error => logWarn('Discord autocomplete handler failed', error)); }
-    else if (interaction.isChatInputCommand()) void handleInteraction(handler, interaction).catch(error => logError('Discord interaction handler failed', error));
+    else if (interaction.isChatInputCommand() || interaction.isMessageContextMenuCommand()) void handleInteraction(handler, interaction).catch(error => logError('Discord interaction handler failed', error));
     else if (interaction.isButton()) void googleApproval.handleButton(interaction).catch(error => logError('Discord Google approval button failed', error));
   });
   client.on('error', error => logError('Discord client error', error));
