@@ -1,4 +1,4 @@
-import { agentReachDefinition } from '../tools/agent-reach-tools.js';
+
 import { preserveOptionalToolArguments } from '../tools/tool-schema.js';
 import type { WorkspaceContext } from './context.js';
 import type { GoogleToolRuntime } from '../tools/google-tools.js';
@@ -67,7 +67,7 @@ export async function promptPrefix(config: AgentConfig, workspace: WorkspaceCont
     ...(workspace.background.length ? [{ role: 'user', content: `Shared workspace background (OWNER.md and MEMORY.md):\n\n${workspace.background.join('\n\n')}` }] : []),
   ];
   const googleRuntime = await config.googleTools?.available() ? config.googleTools : undefined;
-  const fullAvailableTools = [...tools.filter(tool => !String(tool.name).startsWith('memory_') || config.hindsight), ...subagentToolsForContext(config), ...(config.discordTools?.definitions ?? []), ...(googleRuntime?.definitions ?? []), ...(config.localTools?.definitions ?? []), ...(config.localTools ? [agentReachDefinition] : []), ...(config.webTools?.definitions ?? []), ...(config.weatherTools?.definitions ?? []), ...(config.mapsTools?.definitions ?? []), ...(config.skillsTools?.definitions ?? []), ...(config.scheduleTools?.definitions ?? []), ...(config.imageTools?.definitions ?? [])].map(tool => addProgressLabelSchema(tool as { parameters: Record<string, unknown> }));
+  const fullAvailableTools = [...tools.filter(tool => !String(tool.name).startsWith('memory_') || config.hindsight), ...subagentToolsForContext(config), ...(config.discordTools?.definitions ?? []), ...(googleRuntime?.definitions ?? []), ...(config.localTools?.definitions ?? []), ...(config.webTools?.definitions ?? []), ...(config.weatherTools?.definitions ?? []), ...(config.mapsTools?.definitions ?? []), ...(config.skillsTools?.definitions ?? []), ...(config.scheduleTools?.definitions ?? []), ...(config.imageTools?.definitions ?? [])].map(tool => addProgressLabelSchema(tool as { parameters: Record<string, unknown> }));
   const skillsCatalog = config.skillsTools ? await config.skillsTools.catalog() : '';
   const skillsInput: unknown[] = skillsCatalog ? [{ role: 'developer', content: `Installed skills catalog (metadata; full content via skills_read):\n${skillsCatalog}` }] : [];
   return { input: [...workspaceInput, ...runtimeInput, ...skillsInput], tools: fullAvailableTools, googleRuntime };
