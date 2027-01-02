@@ -66,14 +66,14 @@ type AskJob = {
 };
 
 const SUBAGENT_PRESENCE_TEMPLATES: Array<[string, string]> = [
-  ['現在正在鞭策', '中'],
-  ['盯著', '寫作業中'],
-  ['把', '關進小黑屋趕工'],
-  ['正在壓榨', '的算力'],
-  ['放了', '去打工中'],
-  ['拿著小皮鞭監工', ''],
-  ['催促', '加班趕進度'],
-  ['叫', '不要偷懶快幹活'],
+  ['現在正在鞭策 ', ' 中'],
+  ['盯著 ', ' 寫作業中'],
+  ['把 ', ' 關進小黑屋趕工'],
+  ['正在壓榨 ', ' 的算力'],
+  ['放了 ', ' 去打工中'],
+  ['拿著小皮鞭監工 ', ''],
+  ['催促 ', ' 加班趕進度'],
+  ['叫 ', ' 不要偷懶快幹活'],
 ];
 
 function subagentPresenceText(models: string[], templateIndex: number): string {
@@ -85,11 +85,11 @@ function subagentPresenceText(models: string[], templateIndex: number): string {
     const gemini = /^gemini-(\d+(?:\.\d+)?)-(flash|pro)$/.exec(cleaned);
     const orchestrator = /^gemini-pro-orchestrator(?:-([a-z0-9]+))?$/.exec(cleaned);
     const claude = /^claude-(opus|sonnet|haiku)-(\d+)(?:[-.](\d+))?$/.exec(cleaned);
-    const name = gpt ? `${gpt[2]}${gpt[1]}` : element ? element[1] : gemini ? `${gemini[2]}${gemini[1]}` : orchestrator ? `orchestrator${orchestrator[1] ? `-${orchestrator[1]}` : ''}` : claude ? `${claude[1]}${claude[2]}${claude[3] ? `.${claude[3]}` : ''}` : cleaned;
+    const name = gpt ? `${gpt[2]}-${gpt[1]}` : element ? element[1] : gemini ? `${gemini[2]}-${gemini[1]}` : orchestrator ? `orchestrator${orchestrator[1] ? `-${orchestrator[1]}` : ''}` : claude ? `${claude[1]}-${claude[2]}${claude[3] ? `.${claude[3]}` : ''}` : cleaned;
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
   const [prefix, suffix] = SUBAGENT_PRESENCE_TEMPLATES[templateIndex];
-  const target = [...counts].map(([name, count]) => `${count}個${name}`).join('、');
+  const target = [...counts].map(([name, count]) => `${count} 個 ${name}`).join('、');
   if (prefix.length + target.length + suffix.length <= 128) return `${prefix}${target}${suffix}`;
   let shortened = target.slice(0, 128 - prefix.length - suffix.length - 1);
   if (/[\uD800-\uDBFF]$/.test(shortened)) shortened = shortened.slice(0, -1);
