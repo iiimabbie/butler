@@ -848,6 +848,8 @@ class DiscordHandler {
     void this.enqueue(input.targetChannelId, () => this.runChannelInput(stored, { channelId: input.targetChannelId, outputChannelId: input.targetChannelId, entryKind: 'normal', requesterId: input.requesterId, triggerInputId: stored.id }, target)).catch(error => logError(`Session handoff failed channel=${input.targetChannelId}`, error));
   }
 
+  isOwner(userId: string): boolean { return userId === this.getRuntime().discord.ownerId; }
+
   async forwardMessageToMain(input: {
     requesterId: string;
     originChannelId: string;
@@ -862,7 +864,6 @@ class DiscordHandler {
     sendCard: (targetChannelId: string, embed: ReturnType<EmbedBuilder['toJSON']>) => Promise<{ id: string; createdAt: string }>;
   }): Promise<string> {
     if (this.stopping) return 'Butler 正在關閉，暫時不接受新指令。';
-    if (input.requesterId !== this.getRuntime().discord.ownerId) return '只有主人可以使用此指令。';
     const targetChannelId = this.store.mainChannelId();
     if (!targetChannelId) return '尚未設定主頻道（請在 `.data/config/channels.yaml` 設定 `main: true`）。';
     if (input.originChannelId === targetChannelId) return '這則訊息已經在主頻道裡了，未執行動作。';
@@ -1192,6 +1193,10 @@ async function handleInteraction(handler: DiscordHandler, interaction: import('d
     : (Object.hasOwn(commandDefinitions, interaction.commandName) ? interaction.commandName as CommandName : undefined);
   if (!isForward && !command) return;
   try {
+    if (interaction.isMessageContextMenuCommand() && !handler.isOwner(interaction.user.id)) {
+      await interaction.reply({ content: '只有主人可以使用此指令。', flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds, allowedMentions: ALLOWED_MENTIONS });
+      return;
+    }
     if (isForward) {
       const deferred = interaction.deferReply({ flags: MessageFlags.Ephemeral }).then(() => true, () => false);
       const msg = interaction.targetMessage;
