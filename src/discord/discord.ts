@@ -328,7 +328,7 @@ class DiscordHandler {
 
   private enqueueChannelAsk(options: {
     channelId: string;
-    requesterId: string;
+    requesterId?: string;
     messageId?: string;
     prepared: Promise<StoredMessage>;
     reply: TextMessage['reply'];
@@ -845,7 +845,16 @@ class DiscordHandler {
     const state = this.channelSessionForWrite(input.targetChannelId);
     const { message: stored } = this.store.addReadyMessage(state.sessionId, 'user', input.content, { sourceKind: 'session_handoff', authorId: input.requesterId, channelId: input.targetChannelId, discordMessageId: input.cardMessageId, eventTime: input.cardTime, ...(input.originMessageId ? { replyToMessageId: input.originMessageId, replyToChannelId: input.originChannelId } : {}) });
     this.memoryCoordinator?.notifyReady();
-    void this.enqueue(input.targetChannelId, () => this.runChannelInput(stored, { channelId: input.targetChannelId, outputChannelId: input.targetChannelId, entryKind: 'normal', requesterId: input.requesterId, triggerInputId: stored.id }, target)).catch(error => logError(`Session handoff failed channel=${input.targetChannelId}`, error));
+    void this.enqueueChannelAsk({
+      channelId: input.targetChannelId,
+      requesterId: input.requesterId,
+      messageId: input.cardMessageId,
+      prepared: Promise.resolve(stored),
+      reply: (body, options) => target.send(body, options),
+      sendTyping: target.sendTyping,
+      errorLabel: 'Session handoff failed',
+      beforeWait: async () => !this.stopping,
+    }).catch(error => logError(`Session handoff failed channel=${input.targetChannelId}`, error));
   }
 
   isOwner(userId: string): boolean { return userId === this.getRuntime().discord.ownerId; }
