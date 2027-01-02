@@ -859,6 +859,14 @@ class DiscordHandler {
 
   isOwner(userId: string): boolean { return userId === this.getRuntime().discord.ownerId; }
 
+  async upsertPersonKnowledgePage(input: import('../memory/hindsight.js').PersonPageInput & { channelId?: string | null }): Promise<string> {
+    if (this.stopping) return 'Butler 正在關閉，暫時不接受新指令。';
+    const hindsight = this.getRuntime().hindsightFor?.(input.channelId ?? this.store.mainChannelId());
+    if (!hindsight) return '此頻道未設定 Hindsight。';
+    const result = await hindsight.upsertPersonPage(input);
+    return `已${result.action === 'created' ? '建立' : '更新'}人物知識頁，背景生成中。\nBank ID: ${result.bankId}\n頁面：${result.folderName}/${result.pageName}\npage_id: ${result.pageId}\nmental_model_id: ${result.mentalModelId}\noperation_id: ${result.operationId}`;
+  }
+
   async forwardMessageToMain(input: {
     requesterId: string;
     originChannelId: string;
@@ -1158,9 +1166,11 @@ const messageContextCommands: Record<string, CommandName> = {
   Status: 'status',
 };
 const FORWARD_TO_MAIN_COMMAND = '轉到主頻道';
+const UPSERT_PERSON_PAGE_COMMAND = '更新人物知識頁';
 const commands = [
   ...Object.entries(commandDefinitions).map(([name, command]) => command.setName(name).toJSON()),
   ...[...Object.keys(messageContextCommands), FORWARD_TO_MAIN_COMMAND].map(name => new ContextMenuCommandBuilder().setName(name).setType(ApplicationCommandType.Message).toJSON()),
+  new ContextMenuCommandBuilder().setName(UPSERT_PERSON_PAGE_COMMAND).setType(ApplicationCommandType.User).toJSON(),
 ];
 
 export function readDiscordConfig(config: ButlerConfig): DiscordConfig {
@@ -1195,15 +1205,25 @@ export async function registerDiscordCommands(config: ButlerConfig): Promise<voi
   } finally { await client.destroy(); }
 }
 
-async function handleInteraction(handler: DiscordHandler, interaction: import('discord.js').ChatInputCommandInteraction | import('discord.js').MessageContextMenuCommandInteraction): Promise<void> {
+async function handleInteraction(handler: DiscordHandler, interaction: import('discord.js').ChatInputCommandInteraction | import('discord.js').MessageContextMenuCommandInteraction | import('discord.js').UserContextMenuCommandInteraction): Promise<void> {
+  const isPersonPage = interaction.isUserContextMenuCommand() && interaction.commandName === UPSERT_PERSON_PAGE_COMMAND;
   const isForward = interaction.isMessageContextMenuCommand() && interaction.commandName === FORWARD_TO_MAIN_COMMAND;
   const command = isForward ? undefined : interaction.isMessageContextMenuCommand()
     ? (Object.hasOwn(messageContextCommands, interaction.commandName) ? messageContextCommands[interaction.commandName] : undefined)
     : (Object.hasOwn(commandDefinitions, interaction.commandName) ? interaction.commandName as CommandName : undefined);
-  if (!isForward && !command) return;
+  if (!isForward && !isPersonPage && !command) return;
   try {
-    if (interaction.isMessageContextMenuCommand() && !handler.isOwner(interaction.user.id)) {
+    if ((interaction.isMessageContextMenuCommand() || interaction.isUserContextMenuCommand()) && !handler.isOwner(interaction.user.id)) {
       await interaction.reply({ content: '只有主人可以使用此指令。', flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds, allowedMentions: ALLOWED_MENTIONS });
+      return;
+    }
+    if (isPersonPage && interaction.isUserContextMenuCommand()) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const user = interaction.targetUser;
+      const member = interaction.targetMember;
+      const displayName = member && 'displayName' in member ? member.displayName : member?.nick ?? user.globalName ?? user.username;
+      const content = await handler.upsertPersonKnowledgePage({ channelId: interaction.channelId, userId: user.id, displayName, username: user.username, globalName: user.globalName });
+      await interaction.editReply({ content, flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [] } });
       return;
     }
     if (isForward) {
@@ -1502,7 +1522,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   });
   client.on('interactionCreate', interaction => {
     if (interaction.isAutocomplete()) { const runtime = getRuntime(); void handleAutocomplete(runtime.discord, interaction, runtime.settings.image).catch(error => logWarn('Discord autocomplete handler failed', error)); }
-    else if (interaction.isChatInputCommand() || interaction.isMessageContextMenuCommand()) void handleInteraction(handler, interaction).catch(error => logError('Discord interaction handler failed', error));
+    else if (interaction.isChatInputCommand() || interaction.isMessageContextMenuCommand() || interaction.isUserContextMenuCommand()) void handleInteraction(handler, interaction).catch(error => logError('Discord interaction handler failed', error));
     else if (interaction.isButton()) void googleApproval.handleButton(interaction).catch(error => logError('Discord Google approval button failed', error));
   });
   client.on('error', error => logError('Discord client error', error));

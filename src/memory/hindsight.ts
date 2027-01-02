@@ -9,6 +9,8 @@ import { formatLogTimestamp, logError, logInfo, logWarn } from '../log.js';
 export type MemorySource = Pick<MessageSource, 'authorId' | 'authorName' | 'sourceKind' | 'channelId' | 'discordMessageId' | 'eventTime'>;
 export type MemoryMessage = { id: string; sessionId: string; role: string; content: string; createdAt: string; source: MemorySource; attachments?: Array<{ filename: string; mimeType: string; status: 'ready' | 'failed' }> };
 export type HindsightConfig = { baseUrl: string; bankId: string; timeoutMs?: number };
+export type PersonPageInput = { userId: string; displayName: string; username: string; globalName?: string | null };
+type PageTreeNode = { id: string; kind: 'folder' | 'page'; name: string; parent_id: string | null; mental_model_id: string; description?: string | null; children?: PageTreeNode[] };
 type RequestTiming = { startedAt: number; requestId: string; method: string; operation: string; timeoutMs: number; headersWaitMs?: number; bodyReadMs?: number; jsonParseMs?: number; responseBytes?: number; status?: number; maxTokens?: number; queryChars?: number; resultCount?: number; failedStage?: string; errorType?: string; logged?: boolean };
 
 export type ConversationRetainPayload = Readonly<{
@@ -49,6 +51,45 @@ const RECALL_MIN_FINAL_SCORE = 0.6;
 
 export class Hindsight {
   constructor(private readonly config: HindsightConfig) {}
+
+  get bankId(): string { return this.config.bankId; }
+
+  async upsertPersonPage(input: PersonPageInput): Promise<{ action: 'created' | 'updated'; bankId: string; folderName: string; pageName: string; pageId: string; mentalModelId: string; operationId: string }> {
+    const escapedId = input.userId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const idPattern = new RegExp(`(^|[^0-9])${escapedId}([^0-9]|$)`);
+    const pageIdPattern = new RegExp(`Discord ID:\\s*${escapedId}([^0-9]|$)`);
+    let person: { value: string; description?: string } | undefined;
+    try {
+      const body = await this.jsonRequest(`${this.bankUrl()}/config`, 'GET', undefined, 15_000) as { config?: { entity_labels?: Array<{ key: string; values?: Array<{ value: string; description?: string }> }> }; entity_labels?: Array<{ key: string; values?: Array<{ value: string; description?: string }> }> };
+      person = (body.config?.entity_labels ?? body.entity_labels)
+        ?.find(label => label.key === 'person')
+        ?.values?.find(value => idPattern.test((value.description ?? '').split('。')[0] ?? '') || idPattern.test(value.value));
+    } catch (error) { logWarn('Hindsight person labels unavailable', error); }
+    const pageName = (input.displayName.trim() || input.globalName?.trim() || input.username.trim() || input.userId).slice(0, 100);
+    const sourceQuery = [
+      `請整理此人物的知識頁。Discord ID: ${input.userId}，顯示名稱：${input.displayName || input.globalName || input.username || input.userId}，使用者名稱：@${input.username}。`,
+      ...(person ? [`人物標籤：person:${person.value}。${person.description ? `別名描述：${person.description}` : ''}`] : []),
+      '請整理身分背景、個性與相處風格、喜好習慣、重要經歷、與其他人的關係與近期動態。',
+    ].join('\n');
+    const trigger = { mode: 'delta', fact_types: ['world', 'experience', 'observation'], exclude_mental_models: true, refresh_after_consolidation: false };
+    const tree = await this.jsonRequest(`${this.bankUrl()}/pages/tree`, 'GET', undefined, 15_000) as { roots: PageTreeNode[] };
+    let folder = tree.roots.find(node => node.kind === 'folder' && node.name === '人物');
+    if (!folder) {
+      const created = await this.jsonRequest(`${this.bankUrl()}/pages/folders`, 'POST', { name: '人物' }, 15_000) as { id: string };
+      folder = { id: created.id, kind: 'folder', name: '人物', parent_id: null, mental_model_id: '' };
+    }
+    const pages: PageTreeNode[] = [];
+    const visit = (nodes: PageTreeNode[]) => { for (const node of nodes) { if (node.kind === 'page') pages.push(node); if (node.children) visit(node.children); } };
+    visit(tree.roots);
+    const existing = pages.find(page => pageIdPattern.test(page.description ?? '')) ?? pages.find(page => page.parent_id === folder!.id && page.name.toLowerCase() === pageName.toLowerCase());
+    if (!existing) {
+      const created = await this.jsonRequest(`${this.bankUrl()}/pages`, 'POST', { name: pageName, source_query: sourceQuery, parent_id: folder.id, trigger }, 15_000) as { page_id: string; mental_model_id: string; operation_id: string };
+      return { action: 'created', bankId: this.bankId, folderName: '人物', pageName, pageId: created.page_id, mentalModelId: created.mental_model_id, operationId: created.operation_id };
+    }
+    await this.jsonRequest(`${this.bankUrl()}/pages/nodes/${encodeURIComponent(existing.id)}`, 'PATCH', { source_query: sourceQuery, trigger, ...(existing.parent_id !== folder.id ? { parent_id: folder.id } : {}) }, 15_000);
+    const refreshed = await this.jsonRequest(`${this.bankUrl()}/mental-models/${encodeURIComponent(existing.mental_model_id)}/refresh`, 'POST', {}, 15_000) as { operation_id: string };
+    return { action: 'updated', bankId: this.bankId, folderName: '人物', pageName: existing.name, pageId: existing.id, mentalModelId: existing.mental_model_id, operationId: refreshed.operation_id };
+  }
 
   async ensureBank(store: Store, session: string, onProgress?: (event: ProgressEvent) => void, writeAllowed?: () => boolean): Promise<void> {
     logInfo('tool_call', { tool: 'hindsight_bank_setup', source: 'internal', sessionId: session });
@@ -261,20 +302,14 @@ export class Hindsight {
     else if (trace.operation === 'recall' && (trace.status === 400 || trace.status === 422)) logWarn('hindsight_http', undefined, fields);
     else logError('hindsight_http', undefined, { notify: false, fields });
   }
-  private async get(url: string): Promise<unknown> {
-    const { response, trace } = await this.request(url, { method: 'GET' }, 'document_read');
-    const text = await this.readResponse(response, trace);
-    if (!response.ok) { this.finishTrace(trace, { failedStage: 'http_status' }); throw new HindsightHttpError(response.status); }
-    let body: unknown;
-    try { body = this.parseResponse(text, trace); } catch { throw new Error(`Hindsight returned invalid JSON (HTTP ${response.status})`); }
-    this.finishTrace(trace);
-    return body;
-  }
   private async post(url: string, data: unknown, timeoutMs?: number, writeAllowed?: () => boolean): Promise<unknown> {
+    return this.jsonRequest(url, 'POST', data, timeoutMs, writeAllowed);
+  }
+  private async jsonRequest(url: string, method: 'GET' | 'POST' | 'PATCH', data?: unknown, timeoutMs?: number, writeAllowed?: () => boolean): Promise<unknown> {
     const record = asRecord(data);
-    const operation = url.endsWith('/memories/recall') ? 'recall' : url.endsWith('/reflect') ? 'reflect' : 'post';
+    const operation = url.endsWith('/memories/recall') ? 'recall' : url.endsWith('/reflect') ? 'reflect' : method === 'GET' ? 'document_read' : method.toLowerCase();
     const traceMetadata = { ...(typeof record?.query === 'string' ? { queryChars: record.query.length } : {}), ...(typeof record?.max_tokens === 'number' ? { maxTokens: record.max_tokens } : {}) };
-    const { response, trace } = await this.request(url, { method: 'POST', body: JSON.stringify(data) }, operation, traceMetadata, timeoutMs, writeAllowed);
+    const { response, trace } = await this.request(url, { method, ...(data === undefined ? {} : { body: JSON.stringify(data) }) }, operation, traceMetadata, timeoutMs, writeAllowed);
     const text = await this.readResponse(response, trace);
     if (!response.ok) {
       const recoverable = operation === 'recall' && (response.status === 400 || response.status === 422);
@@ -289,6 +324,7 @@ export class Hindsight {
     this.finishTrace(trace);
     return body;
   }
+
 }
 
 function memoryBlock(recall: unknown, recallFailure?: string): string {
