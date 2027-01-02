@@ -65,6 +65,37 @@ type AskJob = {
   beforeAsk?: (discordTools: DiscordToolRuntime) => Promise<void>;
 };
 
+const SUBAGENT_PRESENCE_TEMPLATES: Array<[string, string]> = [
+  ['現在正在鞭策 ', ' 中'],
+  ['盯著 ', ' 寫作業中'],
+  ['把 ', ' 關進小黑屋趕工'],
+  ['正在壓榨 ', ' 的算力'],
+  ['放了 ', ' 去打工中'],
+  ['拿著小皮鞭監工 ', ''],
+  ['催促 ', ' 加班趕進度'],
+  ['叫 ', ' 不要偷懶快幹活'],
+];
+
+function subagentPresenceText(models: string[], templateIndex: number): string {
+  const counts = new Map<string, number>();
+  for (const model of models) {
+    const cleaned = model.replace(/^[^/]+\//, '').replace(/:[^:]+$/, '').replace(/(?:-(?:xhigh|high|medium|low|minimal|thinking|preview|latest))+$/, '');
+    const gpt = /^gpt-(\d+(?:\.\d+)?)-([a-z0-9]+)$/.exec(cleaned);
+    const element = /^gemini-(?:\d+(?:\.\d+)?-)?(neon|carbon|hydrogen|helium|argon|krypton|xenon)$/.exec(cleaned);
+    const gemini = /^gemini-(\d+(?:\.\d+)?)-(flash|pro)$/.exec(cleaned);
+    const orchestrator = /^gemini-pro-orchestrator(?:-([a-z0-9]+))?$/.exec(cleaned);
+    const claude = /^claude-(opus|sonnet|haiku)-(\d+)(?:[-.](\d+))?$/.exec(cleaned);
+    const name = gpt ? `${gpt[2]}-${gpt[1]}` : element ? element[1] : gemini ? `${gemini[2]}-${gemini[1]}` : orchestrator ? `orchestrator${orchestrator[1] ? `-${orchestrator[1]}` : ''}` : claude ? `${claude[1]}-${claude[2]}${claude[3] ? `.${claude[3]}` : ''}` : cleaned;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const [prefix, suffix] = SUBAGENT_PRESENCE_TEMPLATES[templateIndex];
+  const target = [...counts].map(([name, count]) => `${count} 個 ${name}`).join('、');
+  if (prefix.length + target.length + suffix.length <= 128) return `${prefix}${target}${suffix}`;
+  let shortened = target.slice(0, 128 - prefix.length - suffix.length - 1);
+  if (/[\uD800-\uDBFF]$/.test(shortened)) shortened = shortened.slice(0, -1);
+  return `${prefix}${shortened}…${suffix}`;
+}
+
 class DiscordHandler {
   private readonly queues = new Map<string, { tail: Promise<void>; pending: number }>();
   private readonly backgroundWork = new Map<string, { outputChannelId: string; tail: Promise<void>; pending: number }>();
@@ -84,7 +115,7 @@ class DiscordHandler {
   private readonly googleApproval?: (origin: GoogleApprovalOrigin, request: GoogleApprovalRequest) => Promise<string>;
   private readonly subagentCoordinator: SubagentCoordinator;
   private stopping = false;
-  constructor(private readonly store: Store, private readonly getRuntime: () => RuntimeBundle, private readonly restart: ((channelId: string) => Promise<boolean>) | undefined, private readonly googleTools: GoogleToolRuntime | undefined, private readonly localTools: LocalToolRuntime, private readonly weatherTools: WeatherToolRuntime, options: { outputChannel: (id: string) => Promise<OutputChannel | undefined>; readOpeningMessage: (channelId: string) => Promise<SessionOpeningContext | undefined>; memoryCoordinator?: MemoryCoordinator; setPresence?: DiscordToolContext['setPresence']; readPresence?: DiscordToolContext['readPresence']; googleApproval?: (origin: GoogleApprovalOrigin, request: GoogleApprovalRequest) => Promise<string> }) {
+  constructor(private readonly store: Store, private readonly getRuntime: () => RuntimeBundle, private readonly restart: ((channelId: string) => Promise<boolean>) | undefined, private readonly googleTools: GoogleToolRuntime | undefined, private readonly localTools: LocalToolRuntime, private readonly weatherTools: WeatherToolRuntime, options: { outputChannel: (id: string) => Promise<OutputChannel | undefined>; readOpeningMessage: (channelId: string) => Promise<SessionOpeningContext | undefined>; memoryCoordinator?: MemoryCoordinator; setPresence?: DiscordToolContext['setPresence']; readPresence?: DiscordToolContext['readPresence']; googleApproval?: (origin: GoogleApprovalOrigin, request: GoogleApprovalRequest) => Promise<string>; onSubagentChange?: (models: string[]) => void }) {
     this.outputChannel = options.outputChannel;
     this.readOpeningMessage = options.readOpeningMessage;
     this.memoryCoordinator = options.memoryCoordinator;
@@ -94,6 +125,7 @@ class DiscordHandler {
     this.subagentCoordinator = new SubagentCoordinator(this.store, {
       onEvent: event => this.handleSubagentEvent(event),
       onIdle: () => this.startQueuedDeploy(),
+      onActiveChange: () => options.onSubagentChange?.(this.subagentCoordinator.activeModels()),
     });
     this.localTools.setDeployHooks({
       idle: () => this.queues.size === 0 && this.backgroundWork.size === 0 && this.subagentCoordinator.activeCount === 0,
@@ -1210,18 +1242,44 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   const googleApproval = new GoogleApprovalBridge(client, () => getRuntime().discord.ownerId, event => handler.handleGoogleApprovalResult(event));
   const localTools = new LocalToolRuntime();
   const weatherTools = createWeatherToolRuntime();
-  // Re-identifying resets presence to the login value, so the stored status is applied on every shardReady.
-  const applyPresence = () => {
-    const presence = store.discordPresence();
-    if (presence && client.user) {
-      const activity = presence.activity;
-      const types = { playing: ActivityType.Playing, listening: ActivityType.Listening, watching: ActivityType.Watching, competing: ActivityType.Competing };
-      client.user.setPresence({ status: presence.status, activities: !activity ? [] : activity.type === 'custom' ? [{ type: ActivityType.Custom, name: 'Custom Status', state: activity.text }] : [{ type: types[activity.type], name: activity.text }] });
+  let closed = false;
+  let overlay: string | undefined;
+  let activeTemplate: number | undefined;
+  let previousTemplate: number | undefined;
+  let idleRestore: ReturnType<typeof setTimeout> | undefined;
+  let lastPresence: string | undefined;
+  const applyPresence = (force = false) => {
+    if (!client.user) return;
+    const presence = overlay === undefined ? store.discordPresence() : { status: 'dnd' as const, activity: { type: 'custom' as const, text: overlay } };
+    const activity = presence?.activity;
+    const types = { playing: ActivityType.Playing, listening: ActivityType.Listening, watching: ActivityType.Watching, competing: ActivityType.Competing };
+    const payload = { status: presence?.status ?? 'online' as const, activities: !activity ? [] : activity.type === 'custom' ? [{ type: ActivityType.Custom, name: 'Custom Status', state: activity.text }] : [{ type: types[activity.type], name: activity.text }] };
+    const serialized = JSON.stringify(payload);
+    if (!force && serialized === lastPresence) return;
+    client.user.setPresence(payload);
+    lastPresence = serialized;
+  };
+  // Re-identifying resets presence to the login value.
+  client.on('shardReady', () => applyPresence(true));
+  const onSubagentChange = (models: string[]) => {
+    if (closed) return;
+    if (idleRestore) { clearTimeout(idleRestore); idleRestore = undefined; }
+    if (models.length) {
+      if (activeTemplate === undefined) {
+        const count = SUBAGENT_PRESENCE_TEMPLATES.length;
+        const choice = Math.floor(Math.random() * (previousTemplate === undefined ? count : count - 1));
+        activeTemplate = previousTemplate !== undefined && choice >= previousTemplate ? choice + 1 : choice;
+        previousTemplate = activeTemplate;
+      }
+      overlay = subagentPresenceText(models, activeTemplate);
+      applyPresence();
+    } else if (overlay !== undefined) {
+      idleRestore = setTimeout(() => { idleRestore = undefined; overlay = undefined; activeTemplate = undefined; applyPresence(); }, 2000);
     }
   };
-  client.on('shardReady', applyPresence);
   const handler = new DiscordHandler(store, getRuntime, requestRestart, googleTools, localTools, weatherTools, {
     memoryCoordinator,
+    onSubagentChange,
     googleApproval: (origin, request) => googleApproval.requestApproval(origin, request),
     setPresence: input => { const presence = store.setDiscordPresence(input); applyPresence(); return presence; },
     readPresence: async (channelId, userId) => {
@@ -1347,7 +1405,6 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   });
   client.on('error', error => logError('Discord client error', error));
 
-  let closed = false;
   let uiStartupFailed = false;
   let closeUi: (() => Promise<void>) | undefined;
   let closeNotifications: (() => Promise<void>) | undefined;
@@ -1355,6 +1412,7 @@ export async function startDiscord(getRuntime: () => RuntimeBundle, store: Store
   const shutdown = (): Promise<void> => {
     if (shutdownPromise) return shutdownPromise;
     closed = true;
+    if (idleRestore) { clearTimeout(idleRestore); idleRestore = undefined; }
     shutdownPromise = (async () => {
       try { await closeNotifications?.(); } catch (error) { logError('Notification listener shutdown failed', error); }
       closeNotifications = undefined;
