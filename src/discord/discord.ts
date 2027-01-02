@@ -328,7 +328,7 @@ class DiscordHandler {
 
   private enqueueChannelAsk(options: {
     channelId: string;
-    requesterId: string;
+    requesterId?: string;
     messageId?: string;
     prepared: Promise<StoredMessage>;
     reply: TextMessage['reply'];
@@ -845,7 +845,62 @@ class DiscordHandler {
     const state = this.channelSessionForWrite(input.targetChannelId);
     const { message: stored } = this.store.addReadyMessage(state.sessionId, 'user', input.content, { sourceKind: 'session_handoff', authorId: input.requesterId, channelId: input.targetChannelId, discordMessageId: input.cardMessageId, eventTime: input.cardTime, ...(input.originMessageId ? { replyToMessageId: input.originMessageId, replyToChannelId: input.originChannelId } : {}) });
     this.memoryCoordinator?.notifyReady();
-    void this.enqueue(input.targetChannelId, () => this.runChannelInput(stored, { channelId: input.targetChannelId, outputChannelId: input.targetChannelId, entryKind: 'normal', requesterId: input.requesterId, triggerInputId: stored.id }, target)).catch(error => logError(`Session handoff failed channel=${input.targetChannelId}`, error));
+    void this.enqueueChannelAsk({
+      channelId: input.targetChannelId,
+      requesterId: input.requesterId,
+      messageId: input.cardMessageId,
+      prepared: Promise.resolve(stored),
+      reply: (body, options) => target.send(body, options),
+      sendTyping: target.sendTyping,
+      errorLabel: 'Session handoff failed',
+      beforeWait: async () => !this.stopping,
+    }).catch(error => logError(`Session handoff failed channel=${input.targetChannelId}`, error));
+  }
+
+  isOwner(userId: string): boolean { return userId === this.getRuntime().discord.ownerId; }
+
+  async forwardMessageToMain(input: {
+    requesterId: string;
+    originChannelId: string;
+    originMessageId: string;
+    originUrl: string;
+    authorId: string;
+    authorName: string;
+    content: string;
+    createdAt: string;
+    attachments: Array<{ name: string; url: string; contentType?: string | null }>;
+    embedSummary?: string;
+    sendCard: (targetChannelId: string, embed: ReturnType<EmbedBuilder['toJSON']>) => Promise<{ id: string; createdAt: string }>;
+  }): Promise<string> {
+    if (this.stopping) return 'Butler 正在關閉，暫時不接受新指令。';
+    const targetChannelId = this.store.mainChannelId();
+    if (!targetChannelId) return '尚未設定主頻道（請在 `.data/config/channels.yaml` 設定 `main: true`）。';
+    if (input.originChannelId === targetChannelId) return '這則訊息已經在主頻道裡了，未執行動作。';
+    const body = [input.content.trim(), input.embedSummary?.trim()].filter(Boolean).join('\n\n')
+      || (input.attachments.length ? '（無文字內容，詳見附件）' : '（無文字內容）');
+    const description = body.length > 4096 ? `${body.slice(0, 4095)}…` : body;
+    const embed = new EmbedBuilder()
+      .setColor(0x8FBC8F)
+      .setAuthor({ name: '📨 轉發至主頻道' })
+      .setTitle(`來自 ${input.authorName} 的訊息`.slice(0, 256))
+      .setDescription(description)
+      .addFields(
+        { name: '來自', value: `<#${input.originChannelId}> · [原訊息](${input.originUrl})`, inline: true },
+        { name: '原作者', value: `<@${input.authorId}>`, inline: true },
+      )
+      .setFooter({ text: 'Butler message forward' })
+      .setTimestamp(Date.parse(input.createdAt));
+    if (input.attachments.length) {
+      const list = input.attachments.map(att => `[${att.name}](${att.url})`).join('\n');
+      embed.addFields({ name: '附件', value: list.length > 1024 ? `${list.slice(0, 1023)}…` : list });
+      const image = input.attachments.find(att => att.contentType?.startsWith('image/'));
+      if (image) embed.setImage(image.url);
+    }
+    const card = await input.sendCard(targetChannelId, embed.toJSON());
+    const attachmentText = input.attachments.length ? `\n\n附件：\n${input.attachments.map(att => `- ${att.name}: ${att.url}`).join('\n')}` : '';
+    const handoffContent = `從 <#${input.originChannelId}> 轉來的訊息（原作者：${input.authorName} <@${input.authorId}>；原訊息：${input.originUrl}）\n\n${body}${attachmentText}`;
+    await this.handoff({ targetChannelId, content: handoffContent, cardMessageId: card.id, cardTime: card.createdAt, originChannelId: input.originChannelId, originMessageId: input.originMessageId, requesterId: input.requesterId });
+    return `已轉到 <#${targetChannelId}>。`;
   }
 
   enqueueNotifications(): void {
@@ -1102,9 +1157,10 @@ type CommandName = keyof typeof commandDefinitions;
 const messageContextCommands: Record<string, CommandName> = {
   Status: 'status',
 };
+const FORWARD_TO_MAIN_COMMAND = '轉到主頻道';
 const commands = [
   ...Object.entries(commandDefinitions).map(([name, command]) => command.setName(name).toJSON()),
-  ...Object.keys(messageContextCommands).map(name => new ContextMenuCommandBuilder().setName(name).setType(ApplicationCommandType.Message).toJSON()),
+  ...[...Object.keys(messageContextCommands), FORWARD_TO_MAIN_COMMAND].map(name => new ContextMenuCommandBuilder().setName(name).setType(ApplicationCommandType.Message).toJSON()),
 ];
 
 export function readDiscordConfig(config: ButlerConfig): DiscordConfig {
@@ -1140,16 +1196,51 @@ export async function registerDiscordCommands(config: ButlerConfig): Promise<voi
 }
 
 async function handleInteraction(handler: DiscordHandler, interaction: import('discord.js').ChatInputCommandInteraction | import('discord.js').MessageContextMenuCommandInteraction): Promise<void> {
-  const command = interaction.isMessageContextMenuCommand()
+  const isForward = interaction.isMessageContextMenuCommand() && interaction.commandName === FORWARD_TO_MAIN_COMMAND;
+  const command = isForward ? undefined : interaction.isMessageContextMenuCommand()
     ? (Object.hasOwn(messageContextCommands, interaction.commandName) ? messageContextCommands[interaction.commandName] : undefined)
     : (Object.hasOwn(commandDefinitions, interaction.commandName) ? interaction.commandName as CommandName : undefined);
-  if (!command) return;
-  const chat = interaction.isChatInputCommand() ? interaction : undefined;
+  if (!isForward && !command) return;
   try {
+    if (interaction.isMessageContextMenuCommand() && !handler.isOwner(interaction.user.id)) {
+      await interaction.reply({ content: '只有主人可以使用此指令。', flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds, allowedMentions: ALLOWED_MENTIONS });
+      return;
+    }
+    if (isForward) {
+      const deferred = interaction.deferReply({ flags: MessageFlags.Ephemeral }).then(() => true, () => false);
+      const msg = interaction.targetMessage;
+      const forwarded = msg.reference?.type === MessageReferenceType.Forward ? msg.messageSnapshots.first() : undefined;
+      const content = forwarded ? `[轉發訊息]\n${forwarded.content ?? ''}` : msg.content;
+      const attachments = [...(forwarded ? forwarded.attachments : msg.attachments).values()].map(att => ({ name: att.name ?? 'attachment', url: att.url, contentType: att.contentType }));
+      const embeds = forwarded ? forwarded.embeds : msg.embeds;
+      const embedSummary = embeds.map(e => [e.title, e.description, e.url].filter(Boolean).join('\n')).filter(Boolean).join('\n\n');
+      const replyText = await handler.forwardMessageToMain({
+        requesterId: interaction.user.id,
+        originChannelId: msg.channelId,
+        originMessageId: msg.id,
+        originUrl: msg.url,
+        authorId: msg.author.id,
+        authorName: msg.member?.displayName ?? msg.author.globalName ?? msg.author.username,
+        content,
+        createdAt: msg.createdAt.toISOString(),
+        attachments,
+        embedSummary: embedSummary || undefined,
+        sendCard: async (targetChannelId, embed) => {
+          const channel = await interaction.client.channels.fetch(targetChannelId);
+          if (!channel?.isTextBased() || !('send' in channel)) throw new Error('Main channel is unavailable');
+          const sent = await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+          return { id: sent.id, createdAt: sent.createdAt.toISOString() };
+        },
+      });
+      if (!await deferred) throw new Error('Discord interaction acknowledgement failed');
+      await interaction.editReply({ content: replyText, flags: MessageFlags.SuppressEmbeds, allowedMentions: ALLOWED_MENTIONS });
+      return;
+    }
+    const chat = interaction.isChatInputCommand() ? interaction : undefined;
     const restart = command === 'restart';
     const deferred = restart ? Promise.resolve(true) : interaction.deferReply({ flags: 64 }).then(() => true, () => false);
     let acknowledged = false;
-    await handler.command({channelId: interaction.channelId ?? '', applicationId: interaction.applicationId, interactionToken: interaction.token, command, enabled: chat && command === 'bot_reply' ? chat.options.getBoolean('enabled') ?? undefined : undefined, model: chat ? chat.options.getString('id') ?? undefined : undefined, effort: chat && command === 'model' ? chat.options.getString('effort') as CommandContext['effort'] ?? undefined : undefined, replyMode: chat && command === 'replymode' ? chat.options.getString('value') as CommandContext['replyMode'] ?? undefined : undefined, mode: chat && command === 'mode' ? chat.options.getString('value') as 'queue' | 'steer' | null ?? undefined : undefined, reply: async (content, options) => {
+    await handler.command({channelId: interaction.channelId ?? '', applicationId: interaction.applicationId, interactionToken: interaction.token, command: command!, enabled: chat && command === 'bot_reply' ? chat.options.getBoolean('enabled') ?? undefined : undefined, model: chat ? chat.options.getString('id') ?? undefined : undefined, effort: chat && command === 'model' ? chat.options.getString('effort') as CommandContext['effort'] ?? undefined : undefined, replyMode: chat && command === 'replymode' ? chat.options.getString('value') as CommandContext['replyMode'] ?? undefined : undefined, mode: chat && command === 'mode' ? chat.options.getString('value') as 'queue' | 'steer' | null ?? undefined : undefined, reply: async (content, options) => {
       if (restart && !acknowledged) {
         acknowledged = true;
         return interaction.reply({ content, flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds, allowedMentions: ALLOWED_MENTIONS });
